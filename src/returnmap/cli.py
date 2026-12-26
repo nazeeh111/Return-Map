@@ -115,6 +115,12 @@ def parser():
                 default=None,
                 help="align a verified pose to the selected page using measured color and depth",
             )
+        elif name == "inspect":
+            sp.add_argument(
+                "--summary",
+                action="store_true",
+                help="scan every receipt for coverage, gaps, pressure and cold matches",
+            )
         elif name == "serve":
             sp.add_argument("--port", type=int, default=8765)
         elif name == "export":
@@ -214,8 +220,10 @@ def run(args):
     with Store(path, readonly=True) as store:
         if action == "check":
             return store.check()
+        store.db.execute("BEGIN")
         last = store.last_event()
         return {
+            **({"journey": store.summary()} if args.summary else {}),
             "frames": last[0] if last else 0,
             "policy": store.cfg.policy,
             "pages": store.scalar("SELECT count(*) FROM poses"),

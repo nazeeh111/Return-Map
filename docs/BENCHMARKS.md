@@ -105,11 +105,17 @@ Use `--method guided` or `--method refined` with `measure.py` to test the stream
 
 ### Small anchor quotas
 
-Use the balanced `common.rmap` from the corresponding 64-anchor run. For Bedroom omit `--catalog` to build the prefix. The three independent workers share a read-only map. The mutual control disables just the additional projection step inside its own process.
+Use the balanced `common.rmap` from the corresponding 64-anchor run. For Bedroom, XYZ, walking RPY and KITTI 05 omit `--catalog` to build the prefix. The three independent workers share a read-only map. The mutual control disables just the additional projection step inside its own process.
 
 ```sh
 python scripts/limited.py "$route" "$source_dir" "$reference" "work/limited-$route" \
   --catalog "work/ret-$route-hard/common.rmap"
+```
+
+The frozen walking RPY run had no cold page and stopped before querying. Keep the emitted `common.rmap`. From the release checkout run the following to verify each recorded pair, account for the loss and explicitly report zero queries. A partial map or any observed eviction makes this check fail.
+
+```sh
+python scripts/limited.py walk "$walk" "$walk/groundtruth.txt" work/results/limited-walk --check-empty
 ```
 
 ### Reproduce a renderer memory check
@@ -121,6 +127,16 @@ python scripts/profile_render.py work/lounge-unpaced/balanced/map.rmap "$lounge"
 ```
 
 Three camera positions each generate ten views. The first position loads one page and the others load the preceding two pages as well. The digest covers RGB, depth, uncertainty and the measured-pixel mask of each render. Timing covers rendering alone. Whole-process RSS includes opening the map and decoding the first observation for calibration. The earlier full-canvas renderer is in [c0fa3df](https://github.com/nazeeh111/Return-Map/commit/c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23).
+
+For the matched comparison use two clean, trusted source checkouts with the same interpreter and dependencies. The harness checks the engine revisions and the outputs, and runs in both orders. Replace `lounge` with `kitti` for KITTI 09. It takes an unpaced balanced map and the corresponding sensor root.
+
+```sh
+git worktree add --detach work/old-renderer c0fa3df
+git worktree add --detach work/new-renderer 96846b3
+mkdir work/results/render-lounge
+python scripts/compare_render.py work/old-renderer work/new-renderer \
+  work/results/lounge-unpaced/balanced/map.rmap "$lounge" work/results/render-lounge/scores.json
+```
 
 ## External sparse baseline
 
@@ -215,16 +231,19 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `lounge-final`, `kitti-final` | All eleven configurations at 0.2 Hz, including the subsequent repairs |
 | `lounge-fast`, `kitti-fast`, `bedroom-fast` | All eleven configurations at 10 Hz |
 | `lounge-unpaced`, `kitti-unpaced` | Continuity without deadline admission, balanced and guided |
+| `render-lounge`, `render-kitti` | Renderer comparison on each unpaced balanced map |
 | `bedroom-long`, `bedroom-color` | 0.4 Hz endurance trial, then a concurrent balanced and filtered pair |
 | `ret-ROUTE`, `align-ROUTE` | Primary anchor and direct alignment checks. Append `-dev2` for TUM and Karlsruhe |
 | `ret-ROUTE-hard`, `align-ROUTE-hard` | 64 anchors, offset five. Use the same map per pair |
 | `recovery-ROUTE` | Later-probe guided comparison on Lounge, KITTI and Bedroom |
 | `color-ROUTE` | Matched color study on all five recordings |
-| `limited-ROUTE` | Three searches on the same 64-anchor map, five recordings |
+| `limited-ROUTE` | Three searches on the same 64-anchor map, eight recordings |
 | `live-ROUTE-MEMORY-MODE` | TUM and Karlsruhe live workers at 48 and 96 MiB in serial and burst modes |
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
+| `xyz-extra`, `walk-extra`, `kitti05-extra` | Additional fixed 0.2 Hz trials with all eleven settings |
+| `xyz-fast`, `walk-fast`, `kitti05-fast` | The same additional recordings at 10 Hz |
 
-Each group in the published JSON identifies its measured revision. Two diagnostics (the stereo consistency check and the correction checks) originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
+Each group in the published JSON identifies its measured revision. The stereo consistency check, the two correction checks and the failed walking prefix originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
 
 The development anchor pilots lacked a source digest. Recreate the recorded development and confirmation retention runs using [1f02ab0](https://github.com/nazeeh111/Return-Map/commit/1f02ab087acd50a552fb7128ed52a34cf28fcb49) with its own `src` directory on the Python path. Use the release version of both the package and the script for `delayed.py`. The timed journey processes report a null reference digest because only the separate offline scorer receives and hashes the pose file.
 

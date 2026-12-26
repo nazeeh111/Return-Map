@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -18,10 +19,12 @@ ALIGN = "45a2ed4bab6b5bbf2e2cb57f2784360a8293b4c1"
 GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
+EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
 LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
 # ordered module digest as well as the commit to reject mixed measurements.
 SOURCE_DIGEST = {
+    EXTRA: "f9931a84f4974af4233ba7675fc7b03d76c70b0793fa547016c7a82d7290c39c",
     LIMITED: "f7edf440bb0ac257705dc544e1ccb85d8756e66380dd52894fed435eb5c20cbd",
     DEV: "1b2aca042b65dc4ce14bed7e4219347e6b5113a0a48093d907d75541e535c453",
     MAIN: "c97743e0554d79c1117c2da362785ceac2c4d258d6a76e905ed5115f0c23f280",
@@ -42,7 +45,7 @@ PREFIX = {
     "bedroom": 1500,
 }
 RECOVERY = {"lounge": (0, 5), "kitti": (5, 10), "bedroom": (0, 30)}
-SCRIPT_ONLY = {"stereo", "correction"}
+SCRIPT_ONLY = {"stereo", "correction", "no_eviction"}
 INITIAL = "balanced distinct compact paging prune sparse orb2"
 LATER = INITIAL + " guided refined spz"
 FULL = LATER + " filtered"
@@ -77,6 +80,7 @@ def inventory():
     for route in ("lounge", "kitti"):
         group(route + "-final", "journey", route, COLOR, 0.2, FULL)
         group(route + "-fast", "journey", route, COLOR, 10, FULL)
+        group("render-" + route, "renderer", route, EXTRA)
         group(route + "-unpaced", "journey", route, COLOR, 0, "balanced guided")
         group(route + "-low", "journey", route, MAIN, 0.2, INITIAL)
         group(route + "-codec-low", "journey", route, CODEC, 0.2, "balanced spz")
@@ -100,6 +104,10 @@ def inventory():
             group("recovery-" + route, "recovery", route, GUIDED)
         group("color-" + route, "color", route, COLOR)
         group("limited-" + route, "limited", route, LIMITED)
+    for route in ("xyz", "walk", "kitti05"):
+        group(route + "-extra", "journey", route, EXTRA, 0.2, FULL)
+        group(route + "-fast", "journey", route, EXTRA, 10, FULL)
+        group("limited-" + route, "no_eviction" if route == "walk" else "limited", route, EXTRA)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -185,7 +193,7 @@ def check_config(cfg, method, version, memory=96):
         "far": 70,
         "latency_ms": 100,
     }
-    if version == COLOR:
+    if version in (COLOR, EXTRA):
         target["filter_color"] = method == "filtered"
     require(cfg == target, "wrong method or configuration")
 
@@ -465,10 +473,69 @@ def check_journey(runs, expected, version, hz, methods):
         require(sum(sizes.values()) <= m["map_bytes"], "map bytes too small")
 
 
+def check_renderer(data):
+    require(
+        data["views_per_run"] == 30
+        and data["repetitions"] == 3
+        and set(data["methods"]) == {"original", "banded"}
+        and re.fullmatch("[0-9a-f]{64}", data["map_sha256"]),
+        "missing renderer comparisons",
+    )
+    builds = {
+        "original": (LIMITED, "a5236577add1a55016ca4d50fa3b8aad52a78159110cfec704d31406460f39ca"),
+        "banded": (EXTRA, "e459fc29a2fd2d2c477ad338ef847eb48df020b5317868fa190da91e1b26b8c9"),
+    }
+    digests = set()
+    for key, (revision, renderer) in builds.items():
+        meta = data["engines"][key]
+        require(
+            meta["revision"] == revision
+            and meta["renderer_sha256"] == renderer
+            and len(data["methods"][key]) == 3,
+            "unexpected renderer or repetition count",
+        )
+        for row in data["methods"][key]:
+            require(
+                row["n"] == 30
+                and row["peak_rss_bytes"] > 0
+                and min(row["cpu_p50_ms"], row["wall_p50_ms"]) > 0
+                and re.fullmatch("[0-9a-f]{64}", row["sha256"]),
+                "invalid renderer result",
+            )
+            digests.add(row["sha256"])
+    require(len(digests) == 1, "different rendered pixels or support")
+
+
+def file_digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def check_group(name, data, expected):
     kind, route, revision, hz, methods = inventory()[name]
     if kind == "journey":
         return check_journey(data, expected, revision, hz, methods)
+    if kind == "no_eviction":
+        counts(data, "tracked", "lost", "pages", "longest_loss", "queries", "receipts", "evictions")
+        require(
+            data["route"] == route
+            and data["identity"] == {k: v for k, v in expected.items() if k != "frames"}
+            and data["status"] == "no_eviction"
+            and data["anchors_per_page"] == 64
+            and data["prefix_frames"] == PREFIX[route] == data["receipts"] * 2
+            and data["pages"] <= data["capacity"] == 3
+            and data["tracked"] + data["lost"] == data["receipts"]
+            and data["longest_loss"] <= data["lost"]
+            and data["queries"] == data["evictions"] == 0
+            and "methods" not in data,
+            "invalid no-eviction diagnostic",
+        )
+        return
+    if kind == "renderer":
+        return check_renderer(data)
     if kind == "stereo":
         require(
             [(r["page"], r["origin"], r["input"]) for r in data] == [(1, 0, 1576), (2, 18, 1586)]
@@ -633,6 +700,20 @@ def collect(root, partial=False):
         if partial and not file.exists():
             continue
         data = json.loads(file.read_text())
+        if kind == "no_eviction":
+            db = sqlite3.connect(
+                file.with_name("common.rmap").resolve().as_uri() + "?mode=ro", uri=True
+            )
+            try:
+                totals = db.execute(
+                    "SELECT count(*),count(page),(SELECT count(*) FROM poses) FROM events"
+                ).fetchone()
+                require(
+                    totals == (data["receipts"], data["tracked"], data["pages"]),
+                    "prefix map differs",
+                )
+            finally:
+                db.close()
         if kind == "journey":
             for row in data:
                 method = row["method"]
@@ -646,7 +727,11 @@ def collect(root, partial=False):
             data["delayed"] = json.loads(later.read_text())
         # Two diagnostics lack a revision in their original receipts. Link
         # their reproducer without claiming it was recorded by the run.
-        if kind in SCRIPT_ONLY:
+        if kind == "renderer":
+            path = root / (route + "-unpaced") / "balanced" / "map.rmap"
+            require(data["map_sha256"] == file_digest(path), "different renderer map")
+            provenance = {"revision": data["engines"]["banded"]["revision"]}
+        elif kind in SCRIPT_ONLY:
             provenance = {"revision": None, "script_revision": version}
         else:
             measured = data[0] if kind == "journey" else data

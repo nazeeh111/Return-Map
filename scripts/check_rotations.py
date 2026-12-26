@@ -71,7 +71,7 @@ def check(root, route, path, *, partial=False):
         result["max_rotation_change_deg"] = max(result["max_rotation_change_deg"], abs(b - a))
 
     for name, (kind, sensor, _, _, _) in inventory().items():
-        if sensor != route or kind == "stereo":
+        if sensor != route or kind in ("stereo", "renderer"):
             continue
         directory = root / name
         scores = directory / "scores.json"

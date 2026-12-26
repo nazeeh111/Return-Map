@@ -7,6 +7,7 @@ import base64
 import json
 from html import escape
 from pathlib import Path
+from statistics import median
 
 from study import ROOT, validate
 
@@ -403,6 +404,26 @@ def limited(data):
     return "Recovery", "64 anchors · local projection", body
 
 
+def renderer(data):
+    body = "<p>Three fresh processes per renderer. Each rendered the same thirty views on the unpaced balanced map. RGB, depth, uncertainty and coverage masks matched byte for byte. The map did not change.</p>"
+    body += table(
+        "Render-only timing and whole-process memory",
+        "Renderer|Median CPU ms|Median wall ms|Median peak MiB|Highest peak MiB",
+        [
+            [
+                cell(label),
+                cell(median(r["cpu_p50_ms"] for r in data["methods"][key]), 2),
+                cell(median(r["wall_p50_ms"] for r in data["methods"][key]), 1),
+                cell(median(r["peak_rss_bytes"] for r in data["methods"][key]), 2, 1 / MIB),
+                cell(max(r["peak_rss_bytes"] for r in data["methods"][key]), 2, 1 / MIB),
+            ]
+            for key, label in (("original", "Full canvas"), ("banded", "Strips"))
+        ],
+    )
+    body += "<p>Timing is the median of the three per-run medians. Memory includes opening the map, preparing the camera, loading up to three pages and hashing the outputs. Scheduling and allocator state can change these results. This test does not measure tracker memory.</p>"
+    return "Appearance", "Renderer memory", body
+
+
 def paired(kind, data):
     label = (
         "Color filter"
@@ -519,6 +540,31 @@ def render(bundle):
             result = recovery(data)
         elif kind == "limited":
             result = limited(data)
+        elif kind == "renderer":
+            result = renderer(data)
+        elif kind == "no_eviction":
+            warning = "<p>The frozen prefix did not evict a page. No cold queries ran. This failed prerequisite supplies no recovery estimate.</p>"
+            warning += table(
+                "Unpaced even-frame prefix",
+                "Inputs|Receipts|Tracked|Lost|Longest loss|Pages|Capacity|Evictions|Queries",
+                [
+                    [
+                        cell(data[k])
+                        for k in (
+                            "prefix_frames",
+                            "receipts",
+                            "tracked",
+                            "lost",
+                            "longest_loss",
+                            "pages",
+                            "capacity",
+                            "evictions",
+                            "queries",
+                        )
+                    ]
+                ],
+            )
+            result = "Recovery", "64 anchors · no eviction", warning
         elif kind in ("color", "alignment"):
             result = paired(kind, data)
         elif kind == "live":

@@ -18,6 +18,7 @@ python3 -m venv .venv
 python -m pip install .
 return-map demo station.rmap --html station.html
 return-map check station.rmap
+return-map inspect station.rmap --summary
 ```
 
 Open `station.html` locally. Switch to **Memory** and click **Next eviction**. The displaced page turns grey. Toggle **RAM only** to watch it disappear. Use **Next loss** twice to inspect the depth dropout and the lookalike. Expand **Pose and match evidence** to see why the lookalike failed. Select **Next return** to find the reloaded page. The point cloud shows final corrected geometry. Scrubbing selects the historical pose and its input coverage. Blank regions have no displayed measurement. Use the coverage mask to tell a sensor gap from preview subsampling.

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import heapq
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -375,21 +377,149 @@ class Store:
         finally:
             path.unlink(missing_ok=True)
 
+    def _check_events(self):
+        """Validate the durable replay cursor, coordinate links and sensor coverage, in order."""
+        previous, last_time, frames = 0, -math.inf, 0
+        rows = self.db.execute("""
+            SELECT e.id,e.segment,e.stamp,e.digest,e.page,e.local,e.report,p.created
+            FROM events e LEFT JOIN poses p ON p.id=e.page ORDER BY e.id""")
+        for number, segment, stamp, digest, page, local, report, origin in rows:
+            try:
+                row = json.loads(report)
+                status = row["status"]
+                mask = base64.b64decode(row["support_mask"], validate=True)
+                if (
+                    number != frames + 1
+                    or segment < 1
+                    or segment < previous
+                    or not math.isfinite(stamp)
+                    or (segment == previous and stamp <= last_time)
+                    or len(digest) != 16
+                    or len(mask) != (GRID[0] * GRID[1] + 7) // 8
+                    or not 0 <= row["observed"] <= 1
+                    or not 0 <= row["resident_pages"] <= self.cfg.pages
+                    or status not in ("origin", "tracked", "lost", "relocalized", "loop")
+                    or (status == "lost") != (page is None)
+                    or (page is None) != (local is None)
+                    or (origin is not None and origin > number)
+                    or row["created"] != (page if origin == number else None)
+                ):
+                    raise ValueError("invalid event")
+                if local is not None:
+                    decode(local)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"invalid receipt at frame {number}") from exc
+            previous, last_time, frames = segment, stamp, number
+        return frames
+
+    @contextmanager
+    def _snapshot(self):
+        own_read = not self.db.in_transaction
+        if own_read:
+            self.db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            if own_read:
+                self.db.rollback()
+
     def check(self):
+        """Inspect one consistent revision, even if another connection is writing."""
+        with self._snapshot():
+            return self._check_snapshot()
+
+    def summary(self):
+        """Summarize all durable receipts without fetching any appearance or descriptor data.
+
+        "Cold" is a retrieval event. Only an external reference can determine correctness.
+        """
+        with self._snapshot():
+            status = {k: 0 for k in ("origin", "tracked", "loop", "relocalized", "lost")}
+            pressure = [0, 0, 0]
+            segments = frames = evictions = cold = gap = longest = conflicts = 0
+            page_peak = queued = appearance_peak = renders = 0
+            observed = coverage = uncertainty = peak_wait = 0.0
+            last = None
+            for segment, raw in self.db.execute("SELECT segment,report FROM events ORDER BY id"):
+                row = json.loads(raw)
+                frames += 1
+                if last != segment:
+                    segments += 1
+                    gap = 0
+                    last = segment
+                state = row["status"]
+                status[state] += 1
+                pressure[row["pressure"]] += 1
+                gap = gap + 1 if state == "lost" else 0
+                longest = max(gap, longest)
+                observed += row["observed"]
+                if state != "lost":
+                    uncertainty += row["uncertainty"]
+                peak_wait = max(peak_wait, row["wait_ms"])
+                page_peak = max(page_peak, row["resident_pages"])
+                queued = max(queued, row["backlog"])
+                appearance_peak = max(appearance_peak, row["appearance_bytes"])
+                conflicts += row["conflicts"]
+                evictions += int(row["evicted"] is not None)
+                cold += int(row["cold"] and row["candidate"] is not None)
+                if row["fidelity"] is not None:
+                    renders += 1
+                    coverage += row["fidelity"]["coverage"]
+            posed = frames - status["lost"]
+            return {
+                "segments": segments,
+                "receipts": frames,
+                "status": status,
+                "posed": posed,
+                "longest_loss_frames": longest,
+                "evictions": evictions,
+                "cold_matches": cold,
+                "corrections": self.scalar("SELECT count(*) FROM corrections"),
+                "conflicting_depth_updates": conflicts,
+                "mean_valid_input_fraction": observed / frames if frames else None,
+                "mean_pose_uncertainty": uncertainty / posed if posed else None,
+                "renders": renders,
+                "mean_render_coverage": coverage / renders if renders else None,
+                "pressure": dict(zip(("normal", "coarse", "tracking_first"), pressure)),
+                "peak_backlog": queued,
+                "max_wait_ms": peak_wait,
+                "peak_resident_pages": page_peak,
+                "peak_appearance_bytes": appearance_peak,
+            }
+
+    def _check_snapshot(self):
         if (
             self.scalar("PRAGMA integrity_check") != "ok"
             or self.db.execute("PRAGMA foreign_key_check").fetchone()
         ):
             raise ValueError("map integrity check failed")
+        frames = self._check_events()
         pages = 0
-        for (page,) in self.db.execute("SELECT id FROM poses"):
-            self.pose(page)
-            self.anchors(page)
-            self.level(page, 0)
-            self.level(page, 1)
+        rows = self.db.execute("""
+            SELECT p.id,p.world,s.vector,e.page FROM poses p
+            LEFT JOIN signatures s ON s.id=p.id LEFT JOIN events e ON e.id=p.created
+            ORDER BY p.id""")
+        for page, pose, vector, origin in rows:
+            if page != pages + 1 or origin != page:
+                raise ValueError(f"invalid page origin on page {page}")
+            decode(pose)
+            if vector is None or len(vector) != 4 * SIGNATURE[0] * SIGNATURE[1]:
+                raise ValueError(f"missing or invalid signature on page {page}")
+            if not np.isfinite(np.frombuffer(vector, "<f4")).all():
+                raise ValueError(f"non-finite signature on page {page}")
+            anchors, _, probe = self.anchors(page)
+            if not np.isfinite(anchors["xyz"]).all() or not np.isfinite(probe["z"]).all():
+                raise ValueError(f"invalid range on page {page}")
+            for level in (0, 1):
+                self.level(page, level)
             pages += 1
+        for note in self.annotations():
+            if not np.isfinite(note["world"]).all() or not 0 < len(note["label"]) <= 256:
+                raise ValueError("invalid annotation")
+        for (delta,) in self.db.execute("SELECT delta FROM corrections"):
+            decode(delta)
         return {
             "pages": pages,
-            "frames": self.scalar("SELECT count(*) FROM events"),
+            "frames": frames,
             "corrections": self.scalar("SELECT count(*) FROM corrections"),
         }

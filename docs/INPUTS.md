@@ -53,6 +53,12 @@ Use `return-map replay SOURCE MAP --resume` after interruption. This checks the 
 
 Use `return-map locate MAP SOURCE --limit 30` for read-only matching. It returns the first verified pose or exits 1 with a refusal. Use `--segment` on replay, or `Mapper.begin_segment()`, to append input with a fresh clock. A new segment needs a verified match before mapping into an existing world. Unrelated unexplored segments require separate maps.
 
+## Inspect a complete journey
+
+`return-map inspect MAP --summary` and `Store.summary()` scan committed receipts in order, without loading the page catalog or its geometry. Use this for an exact count even when the HTML timeline is sampled. The longest loss run resets at a segment boundary. Peak backlog covers calls that reached the mapper. Rejected offers have no receipt. Read the scheduler trace or live counters for all offers, drops and deadline misses. A duplicate retry does not add a row.
+
+Mean valid input is the fraction of working pixels with a usable sensor range, averaged over all receipts. Mean render coverage uses only frames that requested and received a render. A missing denominator produces JSON null. Pose uncertainty is a heuristic averaged over poses. Do not read it as a calibrated probability. Cold matches count accepted reloaded pages. External reference poses are needed to judge their accuracy.
+
 ## Read-only camera view
 
 ```python

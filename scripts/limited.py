@@ -73,6 +73,44 @@ def digest(path):
     return result.hexdigest()
 
 
+def failed_prefix(route, source, reference_file, catalog_path):
+    """Keep a failed prerequisite distinct from a scored retrieval experiment."""
+    stop = PREFIX[route]
+    expected = json.loads((ROOT / "docs" / "inputs.json").read_text())[route]
+    cfg = Config(anchors=64)
+    with Store(catalog_path, readonly=True) as db:
+        if db.cfg != cfg:
+            raise ValueError("expected the 64-anchor balanced prefix")
+        check = db.check()
+        summary = db.summary()
+        if (
+            check["frames"] != stop // 2
+            or check["pages"] > cfg.pages
+            or summary["evictions"]
+            or summary["segments"] != 1
+        ):
+            raise ValueError("prefix incomplete or contains evictions")
+        record_identity(db, source, stop)
+    identity = identify(route, source, reference_file)
+    if any(expected[k] != v for k, v in identity.items()):
+        raise ValueError("wrong recording or reference")
+    return {
+        "route": route,
+        "identity": identity,
+        "status": "no_eviction",
+        "prefix_frames": stop,
+        "anchors_per_page": cfg.anchors,
+        "capacity": cfg.pages,
+        "receipts": check["frames"],
+        "pages": check["pages"],
+        "tracked": summary["posed"],
+        "lost": summary["status"]["lost"],
+        "evictions": summary["evictions"],
+        "longest_loss": summary["longest_loss_frames"],
+        "queries": 0,
+    }
+
+
 def run(args):
     route = args.route
     stop = PREFIX[route]
@@ -162,7 +200,18 @@ if __name__ == "__main__":
     p.add_argument("reference", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--catalog", type=Path, help="reuse a 64-slot common.rmap prefix")
+    p.add_argument(
+        "--check-empty",
+        action="store_true",
+        help="audit a stopped prefix with no evictions in the existing output directory",
+    )
     args = p.parse_args()
-    result = run(args)
-    (args.out / "scores.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    if args.check_empty:
+        if args.catalog or not (args.out / "common.rmap").is_file():
+            p.error("--check-empty needs the prefix output directory and no --catalog")
+        result = failed_prefix(args.route, args.source, args.reference, args.out / "common.rmap")
+    else:
+        result = run(args)
+    with (args.out / "scores.json").open("x") as out:
+        out.write(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(json.dumps(result, allow_nan=False))

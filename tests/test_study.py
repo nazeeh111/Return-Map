@@ -196,6 +196,10 @@ def test_published_report_matches_the_plan(study_module):
         pytest.skip("full benchmark is not bundled in this development revision")
     bundle = json.loads(path.read_text())
     study_module.validate(bundle)
+    render = deepcopy(bundle["groups"]["render-lounge"]["data"])
+    render["methods"]["banded"][1]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="different rendered"):
+        study_module.check_renderer(render)
     group = bundle["groups"]["limited-lounge"]["data"]
     group["methods"]["balanced"]["projected_verified"] = 1
     with pytest.raises(ValueError, match="unexpected projected"):
@@ -213,3 +217,32 @@ def test_no_private_raw_values_or_partial_release(study_module):
             study_module.public_fields(bad)
     with pytest.raises(ValueError, match="input inventory"):
         study_module.validate({"schema": study_module.SCHEMA, "inputs": {}, "groups": {}})
+
+
+def test_failed_prefix_is_never_credited_as_queries(study_module):
+    expected = {"route": "walk", "frames": 866, "input_sha256": "hash"}
+    failed = {
+        "route": "walk",
+        "identity": {"route": "walk", "input_sha256": "hash"},
+        "status": "no_eviction",
+        "prefix_frames": 432,
+        "anchors_per_page": 64,
+        "capacity": 3,
+        "receipts": 216,
+        "pages": 2,
+        "tracked": 18,
+        "lost": 198,
+        "longest_loss": 198,
+        "evictions": 0,
+        "queries": 0,
+    }
+    study_module.check_group("limited-walk", failed, expected)
+    for values in (
+        {"queries": 1},
+        {"evictions": 1},
+        {"methods": {}},
+        {"tracked": 216},
+        {"pages": 4},
+    ):
+        with pytest.raises(ValueError):
+            study_module.check_group("limited-walk", dict(failed, **values), expected)
