@@ -349,6 +349,55 @@ def recovery(data):
     return "Recovery", "Guided search", body
 
 
+def limited(data):
+    rows = data["methods"]
+    n = rows["balanced"]["withheld"]
+    body = f"<p>{n} withheld neighbors five frames from the page origin. The three searches use the same {data['anchor_bytes']:,} anchor bytes and {data['appearance_bytes']:,} appearance bytes. Mutual is the guided search with local projection disabled.</p>"
+    if data["route"] == "karlsruhe":
+        body += "<p>Only the selected place is scored, within 7 m. No attitude reference is available.</p>"
+    body += table(
+        "After eviction",
+        "Method|Correct cold|Wrong|Warm|Refused|Projected fits|Correct projected|Coverage per query %|PSNR dB|p95 ms|RAM MiB",
+        [
+            [
+                method(k),
+                outcome(r["correct_cold"], n),
+                cell(r["wrong_accepts"]),
+                cell(r["warm_choices"]),
+                cell(r["abstained"]),
+                cell(r["projected_verified"]),
+                cell(r["projected_correct"]),
+                cell(r["coverage_per_withheld"], 2, 100),
+                stat(r, "covered_psnr_db"),
+                stat(r, "held_through_render_ms", 0, "p95"),
+                cell(r["peak_rss_bytes"], 1, 1 / MIB),
+            ]
+            for k, r in rows.items()
+        ],
+    )
+    body += f"<p>Projection gained {data['gained_vs_mutual']} and lost {data['lost_vs_mutual']} correct cold views. Coverage gives failures zero credit. PSNR uses successful cold views. Latency includes decoding, search and any rendering.</p>"
+    body += table(
+        "Later probes",
+        "Method|Queries|Distant|Distant accepts|Verified|Wrong pose|Opportunity hits|Search p95 ms",
+        [
+            [
+                method(k),
+                cell(data["later_queries"]),
+                cell(r["novel"]),
+                cell(r["novel_accepts"]),
+                cell(r.get("later", {}).get("later_verified")),
+                cell(r.get("later", {}).get("wrong_pose")),
+                outcome(r["later"]["cold_recoveries_on_opportunities"], data["opportunities"])
+                if "later" in r
+                else cell(None),
+                stat(r, "later_retrieval_ms", 0, "p95"),
+            ]
+            for k, r in rows.items()
+        ],
+    )
+    return "Recovery", "64 anchors · local projection", body
+
+
 def paired(kind, data):
     label = (
         "Color filter"
@@ -463,6 +512,8 @@ def render(bundle):
             result = retention(data)
         elif kind == "recovery":
             result = recovery(data)
+        elif kind == "limited":
+            result = limited(data)
         elif kind in ("color", "alignment"):
             result = paired(kind, data)
         elif kind == "live":

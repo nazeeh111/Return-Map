@@ -24,7 +24,23 @@ def quaternion(x, y, z, w):
     ]
 
 
-def reference(route, path, rows):
+def normalize_rotation(pose):
+    """Remove small stretch in text estimates before using a transpose as inverse."""
+    r = pose[:3, :3]
+    if (
+        not np.isfinite(pose).all()
+        or np.max(abs(pose[3] - [0, 0, 0, 1])) > 1e-8
+        or np.max(abs(r.T @ r - np.eye(3))) > 1e-3
+        or np.linalg.det(r) <= 0
+    ):
+        raise ValueError("reference is not near a rigid pose")
+    u, _, vt = np.linalg.svd(r)
+    out = pose.copy()
+    out[:3, :3] = u @ vt
+    return out
+
+
+def reference(route, path, rows, *, normalize=True):
     poses = {}
     if route in ("lounge", "bedroom"):
         with path.open() as src:
@@ -58,6 +74,8 @@ def reference(route, path, rows):
             poses[i] = m
     else:
         raise ValueError("unknown route")
+    if normalize and route in ("lounge", "bedroom", "kitti"):
+        return {i: normalize_rotation(m) for i, m in poses.items()}
     return poses
 
 

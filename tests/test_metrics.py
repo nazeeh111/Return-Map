@@ -138,3 +138,19 @@ def test_recovery_wrong_and_warm_matches_get_no_fidelity_credit(scoring):
     assert report["wrong_pose"] == report["distant_verified"] == 1
     assert report["correct_pose"] == 2 and report["correct_cold"] == 1
     assert report["coverage_per_query"] == 0.15 and report["psnr_db"]["n"] == 1
+
+
+def test_reference_roundoff_cannot_hide_a_small_rotation(scoring):
+    score, _ = scoring
+    estimate = np.eye(4)
+    estimate[0, 3] = 3.8
+    small = 0.001
+    c, s = np.cos(small), np.sin(small)
+    estimate[:2, :2] = np.array([[c, -s], [s, c]]) * 1.00001
+    corrected = score.normalize_rotation(estimate)
+    assert estimate[0, 0] != corrected[0, 0]
+    assert corrected[0, 3] == 3.8
+    assert score.pose_error(np.eye(4), corrected)[1] == pytest.approx(np.degrees(small))
+    for bad in (np.diag([-1.0, 1, 1, 1]), np.diag([1.1, 1, 1, 1])):
+        with pytest.raises(ValueError, match="not near"):
+            score.normalize_rotation(bad)

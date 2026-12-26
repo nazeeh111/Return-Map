@@ -18,9 +18,11 @@ ALIGN = "45a2ed4bab6b5bbf2e2cb57f2784360a8293b4c1"
 GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
+LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
 # ordered module digest as well as the commit to reject mixed measurements.
 SOURCE_DIGEST = {
+    LIMITED: "f7edf440bb0ac257705dc544e1ccb85d8756e66380dd52894fed435eb5c20cbd",
     DEV: "1b2aca042b65dc4ce14bed7e4219347e6b5113a0a48093d907d75541e535c453",
     MAIN: "c97743e0554d79c1117c2da362785ceac2c4d258d6a76e905ed5115f0c23f280",
     CODEC: "270c26a6483d8196364e722994e8c2e84fe27fc3e9a364bff9edae5582baf61a",
@@ -88,6 +90,7 @@ def inventory():
         if not dev:
             group("recovery-" + route, "recovery", route, GUIDED)
         group("color-" + route, "color", route, COLOR)
+        group("limited-" + route, "limited", route, LIMITED)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -272,6 +275,83 @@ def check_recovery(data, route, frames):
         require(
             math.isclose(row["coverage_per_query"], expected, abs_tol=1e-12),
             "wrong all-query coverage",
+        )
+
+
+def check_limited(data, route, frames):
+    methods = data["methods"]
+    order = ["balanced", "mutual", "guided"]
+    if route in ("karlsruhe", "kitti"):
+        order.reverse()
+    require(data["order"] == order and set(methods) == set(order), "missing limited control")
+    step = 30 if route == "bedroom" else 10
+    total = len(range(PREFIX[route], frames, step))
+    require(
+        (data["anchors_per_page"], data["delta"], data["later_step"]) == (64, 5, step)
+        and data["later_queries"] == total,
+        "wrong limited schedule",
+    )
+    require(
+        re.fullmatch("[0-9a-f]{64}", data["shared_map_sha256"])
+        and data["reservations"]["total"] <= 96 * 2**20
+        and 0 < data["anchor_bytes"] <= (data["cold_pages"] + 3) * 64 * 44
+        and data["appearance_bytes"] > 0,
+        "wrong limited budget",
+    )
+    counts(data, "gained_vs_mutual", "lost_vs_mutual")
+    require(
+        methods["guided"]["correct_cold"] - methods["mutual"]["correct_cold"]
+        == data["gained_vs_mutual"] - data["lost_vs_mutual"],
+        "paired limited count differs",
+    )
+    for k, row in methods.items():
+        counts(
+            row,
+            "withheld",
+            "correct_cold",
+            "wrong_accepts",
+            "warm_choices",
+            "abstained",
+            "second_pass",
+            "projected_verified",
+            "projected_correct",
+            "later_second_pass",
+            "later_projected_verified",
+            "novel",
+            "novel_accepts",
+        )
+        require(
+            row["correct_cold"] + row["wrong_accepts"] + row["warm_choices"] + row["abstained"]
+            == row["withheld"]
+            == methods["balanced"]["withheld"]
+            > 0
+            and row["held_retrieval_ms"]["n"]
+            == row["held_through_render_ms"]["n"]
+            == row["withheld"]
+            and row["novel_accepts"] <= row["novel"] <= total,
+            "unaccounted limited query",
+        )
+        require(
+            row["projected_correct"]
+            <= row["projected_verified"]
+            <= row["second_pass"]
+            <= row["withheld"]
+            and row["projected_correct"] <= row["correct_cold"]
+            and row["later_projected_verified"] <= row["later_second_pass"] <= total
+            and (
+                k == "guided" or not (row["projected_verified"] or row["later_projected_verified"])
+            )
+            and (k != "balanced" or not (row["second_pass"] or row["later_second_pass"])),
+            "unexpected projected matches",
+        )
+    if route != "karlsruhe":
+        check_later(
+            dict(data, methods={k: v["later"] for k, v in methods.items()}), total, set(order)
+        )
+    else:
+        require(
+            data["opportunities"] is None and all("later" not in r for r in methods.values()),
+            "no reference orientation",
         )
 
 
@@ -509,6 +589,8 @@ def check_group(name, data, expected):
             )
     elif kind == "recovery":
         check_recovery(data, route, expected["frames"])
+    elif kind == "limited":
+        check_limited(data, route, expected["frames"])
 
 
 def validate(bundle, *, partial=False):

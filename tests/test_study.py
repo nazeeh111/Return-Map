@@ -194,7 +194,12 @@ def test_published_report_matches_the_plan(study_module):
     path = study_module.ROOT / "docs" / "results.json"
     if not path.is_file():
         pytest.skip("full benchmark is not bundled in this development revision")
-    study_module.validate(json.loads(path.read_text()))
+    bundle = json.loads(path.read_text())
+    study_module.validate(bundle)
+    group = bundle["groups"]["limited-lounge"]["data"]
+    group["methods"]["balanced"]["projected_verified"] = 1
+    with pytest.raises(ValueError, match="unexpected projected"):
+        study_module.validate(bundle)
 
 
 def test_no_private_raw_values_or_partial_release(study_module):

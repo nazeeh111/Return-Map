@@ -16,6 +16,16 @@ node examples/preview.cjs work/station/portable.html work/figure.svg
 
 The figure reads the camera matrices, samples and frame evidence from the exported snapshot. It contains no external images or scripts. The repository PNG was rasterized with [resvg 0.51.0](https://github.com/linebender/resvg/releases/tag/v0.51.0). Run `resvg work/figure.svg work/figure.png` for a local copy. Font rendering, calibrated depth and feature selection can vary with the installed libraries.
 
+## Recorded regression
+
+The following regression builds an even-frame prefix from Stanford Lounge. Supply just the extracted recording directory and its estimated trajectory, then a new private directory.
+
+```sh
+python scripts/check_recorded.py "$lounge" "$lounge/lounge_trajectory.log" work/check-recorded
+```
+
+Each query starts in a new read-only session. Frame 907 is the withheld neighbour of a page created at 906. Frame 2845 is a geographically distant probe whose closest thumbnail identifies that same page. The wrong place must receive no pose or rendered image. Frame 1925 revisits the map after leaving the area. It must recover an evicted page, return a visible surface and meet the relative pose threshold. These indices were selected from previous results, including the same approach used to diagnose the guided search. They test regressions, not generalization. To reuse an existing verified prefix, pass `--catalog PATH/common.rmap`.
+
 ## Recordings
 
 Inputs are supplied separately under their own terms. [Input hashes](inputs.json) pin exactly what was used. No hosted data is fetched by the mapper or by the evaluation scripts.
@@ -197,12 +207,27 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `ret-ROUTE-hard`, `align-ROUTE-hard` | 64 anchors, offset five. Use the same map per pair |
 | `recovery-ROUTE` | Later-probe guided comparison on Lounge, KITTI and Bedroom |
 | `color-ROUTE` | Matched color study on all five recordings |
+| `limited-ROUTE` | Three searches on the same 64-anchor map, five recordings |
 | `live-ROUTE-MEMORY-MODE` | TUM and Karlsruhe live workers at 48 and 96 MiB in serial and burst modes |
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
 
 Each group in the published JSON identifies its measured revision. Two diagnostics (the stereo consistency check and the correction checks) originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
 
 The development anchor pilots lacked a source digest. Recreate the recorded development and confirmation retention runs using [1f02ab0](https://github.com/nazeeh111/Return-Map/commit/1f02ab087acd50a552fb7128ed52a34cf28fcb49) with its own `src` directory on the Python path. Use the release version of both the package and the script for `delayed.py`. The timed journey processes report a null reference digest because only the separate offline scorer receives and hashes the pose file.
+
+### Reference rotation check
+
+The original scorer used the text matrices as distributed. Some estimated rotations include a small stretch, which can bias a small angle computed from the rotation trace. The release scorer projects near-rigid reference rotations onto SO(3) with an SVD before taking an inverse. It preserves translations and rejects reflections and large deformations. The original measurements retain their recorded scorer version. To quantify the effect on accepted poses and return opportunities, use the original maps and prediction files in the same experiment tree.
+
+```sh
+python scripts/check_rotations.py work/results lounge "$lounge/lounge_trajectory.log"
+python scripts/check_rotations.py work/results bedroom "$bedroom/bedroom.log"
+python scripts/check_rotations.py work/results kitti "$poses09"
+```
+
+Comparisons count predictions, including repeated estimates of the same input by different methods. The sensitivity check covers cold journey matches and accepted independent queries. It does not estimate reference accuracy. ATE compares positions, which are unchanged.
+
+### Rebuild the collection
 
 Use isolated processes for measurements. Set `VECLIB_MAXIMUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python. For an exact historical reconstruction, use a separate source checkout for each listed revision. The earliest measurement revisions predate the group launcher. Use their individual `measure.py` workers in parallel and call the same revision's `score.py` once all workers have exited. Generate the later-probe diagnostic and the report using the release checkout. The validator checks the recorded source revisions and rejects incomplete or inconsistent collections. Retained-byte equality is a check on map representation. Process peaks include transient work and can vary even for identical storage.
 
