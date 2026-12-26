@@ -1,8 +1,8 @@
 """Bounded input ownership for a live producer. One worker owns all mapping and disk I/O."""
 
+from collections import deque
 from concurrent.futures import Future
-from queue import Empty, Queue
-from threading import Lock, Thread
+from threading import Condition, Thread, current_thread
 from time import perf_counter
 
 from .mapper import Mapper
@@ -13,74 +13,105 @@ class Live:
 
     def __init__(self, path, config=None):
         self.ready = Future()
-        self.lock = Lock()
+        self._available = Condition()
+        self._jobs = deque()
         self.closed = False
         self.dropped = self.accepted = self.high_water = 0
+        self._queued = self._peak_queued = self._working = self._peak_input = 0
         self.worker = Thread(target=self._run, args=(path, config), name="return-map")
         self.worker.start()
         self.ready.result()
 
+    def stats(self):
+        """Return one consistent sample of queue counters and owned sensor payload bytes."""
+        with self._available:
+            return {
+                "accepted": self.accepted,
+                "dropped": self.dropped,
+                "waiting": len(self._jobs),
+                "peak_waiting": self.high_water,
+                "queued_bytes": self._queued,
+                "peak_queued_bytes": self._peak_queued,
+                "active_bytes": self._working,
+                "peak_input_bytes": self._peak_input,
+                "closed": self.closed,
+            }
+
     def _run(self, path, config):
+        future = None
         try:
             with Mapper(path, config) as engine:
                 self.cfg = engine.cfg
-                self.queue = Queue(self.cfg.queue)
                 self.ready.set_result(None)
                 while True:
-                    job = self.queue.get()
-                    if job is None:
-                        break
-                    source, arrival, future, evaluate = job
-                    if not future.set_running_or_notify_cancel():
-                        continue
-                    try:
-                        info = engine.process(
-                            source,
-                            backlog=min(self.cfg.queue, self.queue.qsize() + 1),
-                            wait_ms=(perf_counter() - arrival) * 1000,
-                            dropped=self.dropped,
-                            evaluate=evaluate,
-                        )
-                        future.set_result(info)
-                    except Exception as exc:  # noqa: BLE001 - relay every frame error to its submitter
-                        future.set_exception(exc)
+                    with self._available:
+                        self._available.wait_for(lambda: self._jobs or self.closed)
+                        if not self._jobs:
+                            return
+                        # Count at dequeue, with no close marker or racing producer.
+                        backlog, dropped = len(self._jobs), self.dropped
+                        source, arrival, future, evaluate = self._jobs.popleft()
+                        self._working = source.nbytes
+                        self._queued -= self._working
+                    if future.set_running_or_notify_cancel():
+                        try:
+                            info = engine.process(
+                                source,
+                                backlog=backlog,
+                                wait_ms=(perf_counter() - arrival) * 1000,
+                                dropped=dropped,
+                                evaluate=evaluate,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - relay per-frame errors to the producer
+                            future.set_exception(exc)
+                        else:
+                            future.set_result(info)
+                    del source
+                    with self._available:
+                        self._working = 0
         except BaseException as exc:
+            with self._available:
+                self.closed = True
+                pending = self._jobs
+                self._jobs = deque()
+                self._queued = self._working = 0
             if not self.ready.done():
                 self.ready.set_exception(exc)
-            else:
-                with self.lock:
-                    self.closed = True
-                while True:
-                    try:
-                        job = self.queue.get_nowait()
-                    except Empty:
-                        break
-                    if job and not job[2].done():
-                        job[2].set_exception(exc)
-                raise
+                return
+            if future and not future.done():
+                future.set_exception(exc)
+            for _, _, queued, _ in pending:
+                if queued.set_running_or_notify_cancel():
+                    queued.set_exception(exc)
+            raise
 
     def submit(self, frame, *, evaluate=False):
         arrival = perf_counter()
         frame.validate(self.cfg.input_pixels)
-        with self.lock:
+        with self._available:
             if self.closed:
                 raise RuntimeError("input closed")
-            if self.queue.full():
+            if len(self._jobs) >= self.cfg.queue:
                 self.dropped += 1
                 return None
             future = Future()
-            self.queue.put_nowait((frame.copy(), arrival, future, evaluate))
+            owned = frame.copy()
+            self._jobs.append((owned, arrival, future, evaluate))
             self.accepted += 1
-            self.high_water = max(self.high_water, self.queue.qsize())
+            self.high_water = max(self.high_water, len(self._jobs))
+            self._queued += owned.nbytes
+            self._peak_queued = max(self._peak_queued, self._queued)
+            self._peak_input = max(self._peak_input, self._queued + self._working)
+            self._available.notify()
             return future
 
     def close(self):
-        with self.lock:
-            if self.closed:
-                return
+        """Stop accepting new work and drain accepted frames before returning to the producer."""
+        with self._available:
             self.closed = True
-        self.queue.put(None)
-        self.worker.join()
+            self._available.notify_all()
+        if current_thread() is not self.worker:
+            self.worker.join()
 
     def __enter__(self):
         return self

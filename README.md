@@ -29,12 +29,14 @@ The demo generates a station walk, limits the cache to two pages, and asks for a
 ```sh
 return-map record-demo pairs --stereo --challenge
 return-map replay pairs/journey.jsonl stereo.rmap --log timings.jsonl --render-every 6
-return-map locate stereo.rmap pairs/journey.jsonl --refine
+return-map locate stereo.rmap pairs/journey.jsonl --start 47 --limit 2 --guided --render return.png
 return-map export stereo.rmap stereo.html
 return-map export stereo.rmap route.csv
 return-map export stereo.rmap geometry.ply
 return-map export stereo.rmap portable.rmap
 ```
+
+The query starts at the lookalike and checks at most two inputs. Only a verified place can create `return.png`. Its alpha channel is zero at unmeasured pixels. The command reads the selected page without adding the query to the map. For an array-based query, use [locate_and_render](docs/INPUTS.md#read-only-camera-view).
 
 Use `return-map replay PATH MAP` with a KITTI greyscale sequence, TUM RGB-D folder, Stanford Lounge, Redwood Bedroom, Karlsruhe drive or a [calibrated image manifest](docs/INPUTS.md). Without `--hz` the importer processes all selected frames sequentially. Add `--hz 10` for a fixed-rate test with a finite queue and counted drops. For long imports use `--resume` with the same recording. Use `--segment` when a new clock and lost motion prior are intentional. Output paths must be new.
 
@@ -52,7 +54,7 @@ with Live("stream.rmap") as engine:
             print(receipt.result()["status"])
 ```
 
-The example waits on every result. [Asynchronous ingestion](examples/live.py) keeps a bounded list of futures and checks for drops. Producers can supply `Frame` objects directly. `Mapper.process` is the synchronous entry point.
+Call `engine.stats()` for queue occupancy and measured peak sensor bytes. The example waits on every result. [Asynchronous ingestion](examples/live.py) keeps a bounded list of futures and checks for drops. Producers can supply `Frame` objects directly. `Mapper.process` is the synchronous entry point.
 
 ## How it works
 

@@ -99,6 +99,23 @@ python scripts/measure.py "$route" "$source_dir" "work/$route-orb2" --method orb
 
 Use a C++14 compiler, POSIX, CMake 3.18+ and OpenCV 4 development files with core, features2d, imgcodecs, imgproc and calib3d. The Python wheel alone does not supply CMake metadata. Add `-DOpenCV_DIR=...` for a nonstandard location. Record initialization separately. The upstream mapper can continue work on its own threads. Frame latency ends at the tracking reply. Shutdown and initialization are included in whole-run time. There is no equivalent persistent dense map in this driver.
 
+## Live worker memory and backpressure
+
+For the first 64 pairs of TUM or Karlsruhe run the following in a separate process per configuration. Both modes use the actual reader and `Live.submit`, copy accepted inputs and request rendering on each accepted frame. Serial waits for every result. Burst submits as soon as the next pair decodes. It can drop input.
+
+```sh
+for memory in 48 96
+do
+  for mode in serial burst
+  do
+    python scripts/profile_live.py "$route" "$source_dir" "work/live-$route-$memory-$mode" \
+      --memory-mib "$memory" --mode "$mode"
+  done
+done
+```
+
+This is a worker stress test. There is no fixed arrival clock. Output includes time from start of decode to callback, the measured peak waiting and active sensor bytes, the planned reservations and whole-process peak RSS. A fitted reservation can be less than the resident size. Retaining additional consumer results would add memory.
+
 ## Compact Gaussian storage with SPZ
 
 The supplementary `spz` run uses the upstream [Niantic SPZ v2.0.9 CPU codec](https://github.com/nianticlabs/spz/tree/2613c8db96cd766349c82295b6cc93b64930ff6e). It runs the same balanced tracker, resident geometry, update rule, renderer and admission policy. Only the disk encoding changes. This isolates one published Gaussian compression method. It does not evaluate a second tracker. The separate `compact` control changes both the on-disk and resident precision.

@@ -1,0 +1,61 @@
+from dataclasses import replace
+from threading import Event
+
+import pytest
+
+from returnmap import Live, Mapper, Store
+from returnmap.demo import DEMO_CONFIG, station
+
+
+def test_exact_payload_accounting_and_drain_from_callback(tmp_path, monkeypatch):
+    started, release = Event(), Event()
+    process = Mapper.process
+
+    def pause(self, *args, **kwargs):
+        started.set()
+        assert release.wait(60)
+        return process(self, *args, **kwargs)
+
+    monkeypatch.setattr(Mapper, "process", pause)
+    inputs = [station(i * 0.03, i * 0.1) for i in range(4)]
+    size = inputs[0].nbytes
+    assert size == 320 * 240 * 7
+    stereo = station(stereo=True)
+    assert stereo.nbytes == stereo.rgb.nbytes + stereo.right.nbytes
+    path = tmp_path / "live.rmap"
+    cfg = replace(DEMO_CONFIG, queue=2, latency_ms=1_000_000)
+    with Live(path, cfg) as live:
+        first = live.submit(inputs[0])
+        try:
+            assert started.wait(60)
+            middle = live.submit(inputs[1])
+            last = live.submit(inputs[2])
+            assert live.submit(inputs[3]) is None
+            before = live.stats()
+            assert before["waiting"] == before["peak_waiting"] == 2
+            assert before["active_bytes"] == size
+            assert before["queued_bytes"] == before["peak_queued_bytes"] == 2 * size
+            assert before["peak_input_bytes"] == 3 * size
+            assert before["peak_queued_bytes"] <= cfg.plan["queue"]
+            first.add_done_callback(lambda _: live.close())
+        finally:
+            release.set()
+    assert first.result()["backlog"] == 1
+    assert middle.result()["backlog"] == 2 and middle.result()["pressure"] == 1
+    assert last.result()["backlog"] == 1 and last.result()["pressure"] == 0
+    after = live.stats()
+    assert after["closed"] and after["accepted"] == 3 and after["dropped"] == 1
+    assert after["waiting"] == after["active_bytes"] == after["queued_bytes"] == 0
+    with Store(path, readonly=True) as store:
+        assert store.check()["frames"] == 3
+    with pytest.raises(RuntimeError):
+        live.submit(inputs[3])
+
+
+def test_one_slot_writer_does_not_force_coarse_until_waiting(tmp_path):
+    cfg = replace(DEMO_CONFIG, queue=1)
+    with Mapper(tmp_path / "slots.rmap", cfg) as engine:
+        row = engine.process(station(), backlog=1)
+        assert row["pressure"] == 0 and row["coarse_ids"] == []
+        second = engine.process(station(0.02, 0.1), backlog=1, wait_ms=cfg.latency_ms)
+        assert second["pressure"] == 1

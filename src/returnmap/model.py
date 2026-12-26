@@ -101,6 +101,12 @@ class Frame:
         if self.right is not None and self.camera.baseline <= 0:
             raise ValueError("stereo requires a positive baseline")
 
+    @property
+    def nbytes(self):
+        """Bytes of the two sensor arrays, excluding Python objects."""
+        other = self.depth if self.depth is not None else self.right
+        return self.rgb.nbytes + other.nbytes
+
     def copy(self):
         return replace(
             self,

@@ -16,7 +16,9 @@ with Mapper("survey.rmap") as engine:
 
 Here `stamp` is the sensor time, `rgb` is a uint8 array of shape H × W × 3 in RGB order or H × W greyscale, and `depth_m` is a registered H × W float32 array. Invalid, zero, near and far depths remain unmeasured. For stereo pass a positive `baseline` in the camera and use `right=right_image` instead of depth. Rectify and synchronize before ingestion. OpenCV StereoSGBM converts disparity to depth using the working focal length. A narrow baseline, low texture, reflections, moving objects, calibration errors and repetitive structure can all break tracking.
 
-`Live.submit` copies admitted frames before returning. Its worker owns the map. The caller owns each returned Future and must check exceptions. Keep consumer queues bounded too. Do not mutate a frame during submission. `Live.close()` drains accepted work. Do not call it from a completion callback.
+`Live.submit` copies admitted frames before returning. Its worker owns the map. The caller owns each returned Future and must check exceptions. Keep consumer queues bounded too. Do not mutate a frame during submission. `Live.close()` drains accepted work. A completion callback runs on the worker or submitting thread. Keep callbacks short and avoid waiting on the same worker. Calling `close()` from that worker requests a drain. Call from the producer to wait for completion.
+
+`Live.stats()` samples the queue under the same lock as admission and dequeue. It reports `waiting`, `peak_waiting`, `queued_bytes`, `peak_queued_bytes`, `active_bytes` and `peak_input_bytes` for the copied sensor arrays. The last value is the largest sum of active and waiting payloads observed at admission. Caller-owned buffers and retained futures are outside those counters. Process RSS includes runtime memory.
 
 ## Paired image manifest
 
@@ -48,3 +50,21 @@ For stereo include the calibrated baseline and supply a right image per observat
 Use `return-map replay SOURCE MAP --resume` after interruption. This checks the last committed timestamp, calibration and raw sample digest before consuming the remaining recording. It does not backfill previous dropped frames. Use the original selection and stride. A partial file that lacks the last committed sample is rejected.
 
 Use `return-map locate MAP SOURCE --limit 30` for read-only matching. It returns the first verified pose or exits 1 with a refusal. Use `--segment` on replay, or `Mapper.begin_segment()`, to append input with a fresh clock. A new segment needs a verified match before mapping into an existing world. Unrelated unexplored segments require separate maps.
+
+## Read-only camera view
+
+```python
+from returnmap import frames, locate_and_render
+
+frame = next(frames("segment/journey.jsonl"))
+reply, image = locate_and_render("survey.rmap", frame, guided=True)
+if image is not None:
+    colors = image.rgb[image.measured]
+    print(reply["page"], reply["fidelity"], len(colors))
+else:
+    print(reply["status"], reply.get("evidence"))
+```
+
+A successful call returns a receipt and a `Render` in working-camera pixels. Arrays are RGB8, positive metric depth, a Boolean `measured` mask and a float uncertainty field. A blank pixel has depth zero and uncertainty one. Sparse maps can localize with a completely blank render. The query uses one committed read transaction. It loads only the verified page's fine level, falling back to its coarse level when necessary. It does not update appearance, tracking state or annotations. The reported fidelity is against the query itself.
+
+Use `return-map locate MAP SOURCE --start 47 --limit 2 --guided --render view.png` to try source indices 47 and 48. The first verified match wins. This writes an RGBA PNG with the measurement mask as alpha. An existing file is never replaced. A refusal exits 1 and writes no image. Without `--render`, ordinary lookup needs only anchors, pose and probe data. Explicit `--refine` also reads the selected appearance for local alignment.

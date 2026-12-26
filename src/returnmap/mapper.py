@@ -157,23 +157,31 @@ def refine_verified(store, obs, page, seed, data):
     }
 
 
-def locate(path, frame, *, refine=None, guided=None):
-    """Read-only localization from a fresh segment. A refusal has no invented pose."""
+def _query(path, frame, refine, guided, render):
     with Store(path, readonly=True) as store:
         obs = observe(frame, store.cfg)
-        diagnostics = {}
         if guided is None:
             guided = store.cfg.policy == "guided"
+        if refine is None:
+            refine = store.cfg.policy == "refined"
+        # A writer can correct page transforms while a second process localizes.
+        # Read the search, pose and selected payload at one committed revision.
+        store.db.execute("BEGIN")
+        diagnostics = {}
         match_, status = retrieve(store, obs, diagnostics=diagnostics, guided=guided)
         if match_ is None:
-            return {"status": status, "page": None, "pose": None, **diagnostics}
+            return {"status": status, "page": None, "pose": None, **diagnostics}, None
         page, est, world = match_
-        if refine is True or (refine is None and store.cfg.policy == "refined"):
-            local, diagnostics["alignment"] = refine_verified(
-                store, obs, page, est.pose, store.level(page)
-            )
+        local = est.pose
+        level = 0
+        if refine or render:
+            data = store.level(page)
+            if not len(data) and render:
+                level, data = 1, store.level(page, 1)
+        if refine and not level:
+            local, diagnostics["alignment"] = refine_verified(store, obs, page, local, data)
             world = store.pose(page) @ local
-        return {
+        result = {
             "status": status,
             **diagnostics,
             "page": page,
@@ -182,6 +190,34 @@ def locate(path, frame, *, refine=None, guided=None):
             "conflict": est.conflict,
             "overlap": est.overlap,
         }
+
+    # Release the read transaction before rasterizing. No fusion on the query image.
+    image = None
+    if render:
+        start = perf_counter()
+        image = appearance.render(obs.camera, local, ((np.eye(4), data),))
+        result.update(
+            camera=asdict(obs.camera),
+            page_level=level if len(data) else None,
+            appearance_bytes=data.nbytes,
+            fidelity=image.compare(obs),
+            render_ms=elapsed(start),
+        )
+    return result, image
+
+
+def locate(path, frame, *, refine=None, guided=None):
+    """Read-only localization from a fresh segment. A refusal has no invented pose."""
+    return _query(path, frame, refine, guided, False)[0]
+
+
+def locate_and_render(path, frame, *, refine=None, guided=None):
+    """Return a read-only receipt and one page's Render, or (refusal, None).
+
+    The render is at working resolution. Use image.measured to distinguish unsupported
+    pixels. The map is unchanged and unverified candidates never load appearance.
+    """
+    return _query(path, frame, refine, guided, True)
 
 
 class Mapper:
@@ -472,7 +508,7 @@ class Mapper:
             pressure,
             2
             if wait_ms >= 2 * cfg.latency_ms
-            else int(wait_ms >= cfg.latency_ms or backlog >= cfg.queue),
+            else int(wait_ms >= cfg.latency_ms or (backlog > 1 and backlog >= cfg.queue)),
         )
         frame.validate(cfg.input_pixels)
         digest = fingerprint(frame)

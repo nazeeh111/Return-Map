@@ -11,9 +11,9 @@ from pathlib import Path
 import cv2
 
 from .demo import demo, record
-from .mapper import Mapper, locate
+from .mapper import Mapper, locate, locate_and_render
 from .model import POLICIES, Config, disk_bytes
-from .recording import frames
+from .recording import samples
 from .replay import replay
 from .store import Store
 from .view import export, serve
@@ -85,6 +85,12 @@ def parser():
         if name == "locate":
             sp.add_argument("source", type=Path)
             sp.add_argument("--limit", type=int, default=30)
+            sp.add_argument("--start", type=int, default=0, help="first source index, zero-based")
+            sp.add_argument(
+                "--render",
+                type=Path,
+                help="new RGBA PNG of the verified page. Unsupported pixels stay transparent",
+            )
             sp.add_argument(
                 "--guided",
                 action=argparse.BooleanOptionalAction,
@@ -155,9 +161,29 @@ def run(args):
     if action == "locate":
         with Store(path, readonly=True) as store:
             pixel_limit = store.cfg.input_pixels
+        if args.start < 0 or args.limit < 1:
+            raise ValueError("invalid query range")
+        if args.render and args.render.suffix.lower() != ".png":
+            raise ValueError("query renders use .png")
         last = None
-        for i, frame in enumerate(islice(frames(args.source, pixel_limit), args.limit)):
-            last = dict(locate(path, frame, refine=args.refine, guided=args.guided), input=i)
+        items = islice(samples(args.source), args.start, args.start + args.limit)
+        for i, item in enumerate(items, args.start):
+            frame = item.decode(pixel_limit)
+            if args.render:
+                last, image = locate_and_render(path, frame, refine=args.refine, guided=args.guided)
+                if image is not None:
+                    bgra = cv2.cvtColor(image.rgb, cv2.COLOR_RGB2BGRA)
+                    bgra[~image.measured, 3] = 0
+                    ok, encoded = cv2.imencode(".png", bgra)
+                    if not ok:
+                        raise OSError("PNG encoding failed")
+                    with args.render.open("xb") as out:
+                        out.write(encoded)
+                    last["saved"] = str(args.render)
+                    last["measured_pixels"] = int(image.measured.sum())
+            else:
+                last = locate(path, frame, refine=args.refine, guided=args.guided)
+            last["input"] = i
             if last["pose"] is not None:
                 break
         if last is None:
