@@ -151,6 +151,24 @@ if (process.argv[2]) test("inspector follows exported losses, cold returns and s
     assert.match(get("detail").textContent,/Rejected page/);
     assert.ok(get("pose").childNodes.some(n=>n.textContent==="Rejected inliers"));
   }
+  const loop=data.events.find(e=>e.correction);
+  assert.equal(get("loop").hidden,!loop);
+  if(loop){
+    get("scrub").value=0;get("scrub").oninput();pending();
+    roles["[data-view]"][0].onclick();pending();
+    get("loop").onclick();pending();
+    assert.equal(get("selected").textContent,"Frame "+loop.frame.toLocaleString("en-US"));
+    assert.equal(get("proof").open,true);
+    assert.ok(get("match").childNodes.some(n=>n.textContent==="Position change"));
+    assert.match(get("detail").textContent,/Corrected/);
+    for (const event of data.events.filter(e=>e.correction)) {
+      assert.ok(event.prediction?.length===3 && event.pose);
+      const offset=event.prediction.map((v,i)=>v-event.pose[i*4+3]);
+      const residual=Math.hypot(...offset);
+      assert.ok(Math.abs(residual-event.correction.translation_m)<1e-6,event.frame);
+    }
+    assert.match(get("cameraName").textContent,/predicted/);
+  }
   const warning=data.events.find(e=>e.depth_warning);
   if(warning){
     get("scrub").value=warning.frame-1;get("scrub").oninput();pending();

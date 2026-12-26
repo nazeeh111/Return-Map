@@ -21,6 +21,7 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+QUERY = "4ec865d0d0699c62beb824a9fcac15ce8e889362"
 CONTEXT = "2d96e3c9f32c0d142ab27cd0291d0c684d28a00d"
 STEREO_FLOW = "03c2a5e31a8db6d865488beb78e6afca88d155f7"
 INTERRUPTION = "b96f4818fc69327879316a8a81e2d8da68331e03"
@@ -132,6 +133,8 @@ def inventory():
             )
     for route in PREFIX:
         group("context-" + route, "context", route, CONTEXT)
+    for route in ("lounge", "bedroom", "kitti", "kitti05"):
+        group("query-" + route, "query_memory", route, QUERY)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -669,6 +672,38 @@ def check_journey(runs, expected, version, hz, methods):
         require(sum(sizes.values()) <= m["map_bytes"], "map bytes too small")
 
 
+def check_query_memory(data, expected):
+    identity = {k: v for k, v in expected.items() if k != "frames"}
+    identity["reference_sha256"] = None
+    require(
+        data["identity"] == identity
+        and data["route"] == expected["route"]
+        and data["revisions"] == {"before": CONTEXT, "after": QUERY}
+        and re.fullmatch("[0-9a-f]{64}", data["shared_map_sha256"])
+        and set(data["methods"]) == {"single", "context"},
+        "different query builds or input",
+    )
+    accepted = set()
+    for arms in data["methods"].values():
+        digests = set()
+        require(set(arms) == {"before", "after"}, "missing query comparison")
+        for rows in arms.values():
+            require(len(rows) == 3, "missing query repetition")
+            for row in rows:
+                counts(row, "n", "accepted", "peak_rss_bytes")
+                require(
+                    row["n"] == 12
+                    and 0 < row["accepted"] <= 12
+                    and min(row["peak_rss_bytes"], row["cpu_p50_ms"], row["wall_p50_ms"]) > 0
+                    and re.fullmatch("[0-9a-f]{64}", row["sha256"]),
+                    "invalid query measurement",
+                )
+                accepted.add(row["accepted"])
+                digests.add(row["sha256"])
+        require(len(digests) == 1, "changed query decisions or pixels")
+    require(len(accepted) == 1, "changed acceptance count")
+
+
 def check_renderer(data):
     require(
         data["views_per_run"] == 30
@@ -732,6 +767,8 @@ def check_group(name, data, expected):
         return
     if kind == "renderer":
         return check_renderer(data)
+    if kind == "query_memory":
+        return check_query_memory(data, expected)
     if kind == "stereo":
         require(
             [(r["page"], r["origin"], r["input"]) for r in data] == [(1, 0, 1576), (2, 18, 1586)]
@@ -918,6 +955,14 @@ def validate(bundle, *, partial=False):
             if "common_poses" in group:
                 require(kind == "journey" and len(group["data"]) > 1, "invalid common-pose group")
                 check_shared(group["data"], group["common_poses"])
+            if kind == "query_memory":
+                control = "limited-" + route
+                if control in selected:
+                    require(
+                        group["data"]["shared_map_sha256"]
+                        == selected[control]["data"]["shared_map_sha256"],
+                        "query memory map differs",
+                    )
             if kind == "context":
                 control = "limited-walk-repair" if route == "walk" else "limited-" + route
                 if control in selected:
@@ -971,12 +1016,14 @@ def collect(root, partial=False, references=None):
             if partial and not later.exists():
                 continue
             data["delayed"] = json.loads(later.read_text())
-        # Two diagnostics lack a revision in their original receipts. Link
+        # Some diagnostics lack a revision in their original receipts. Link
         # their reproducer without claiming it was recorded by the run.
         if kind == "renderer":
             path = root / (route + "-unpaced") / "balanced" / "map.rmap"
             require(data["map_sha256"] == file_digest(path), "different renderer map")
             provenance = {"revision": data["engines"]["banded"]["revision"]}
+        elif kind == "query_memory":
+            provenance = {"revision": data["revisions"]["after"]}
         elif kind in SCRIPT_ONLY:
             provenance = {"revision": None, "script_revision": version}
         else:

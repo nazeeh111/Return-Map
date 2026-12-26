@@ -320,3 +320,36 @@ def test_common_pose_counts_are_intersections(study_module):
     for changes in ({"shared": 6}, {"shared": 9}, {"balanced_ate_m": 0.3}):
         with pytest.raises(ValueError):
             study_module.check_shared(runs, {"orb2": dict(item, **changes)})
+
+
+def test_query_resources_need_comparable_pixels_order_and_inputs(study_module):
+    row = {
+        "n": 12,
+        "accepted": 11,
+        "peak_rss_bytes": 1234,
+        "cpu_p50_ms": 3,
+        "wall_p50_ms": 4,
+        "sha256": "f" * 64,
+    }
+    expected = {
+        "route": "lounge",
+        "reference_sha256": "a" * 64,
+        "input_sha256": "b" * 64,
+        "frames": 3000,
+    }
+    data = {
+        "route": "lounge",
+        "revisions": {"before": study_module.CONTEXT, "after": study_module.QUERY},
+        "identity": {"route": "lounge", "reference_sha256": None, "input_sha256": "b" * 64},
+        "shared_map_sha256": "0" * 64,
+        "methods": {
+            mode: {arm: [row.copy() for _ in range(3)] for arm in ("before", "after")}
+            for mode in ("single", "context")
+        },
+    }
+    study_module.check_query_memory(data, expected)
+    for changes in ({"n": 11}, {"sha256": "1" * 64}, {"accepted": 1}, {"peak_rss_bytes": 0}):
+        broken = deepcopy(data)
+        broken["methods"]["context"]["after"][1].update(changes)
+        with pytest.raises(ValueError):
+            study_module.check_query_memory(broken, expected)

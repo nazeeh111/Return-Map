@@ -51,6 +51,7 @@
       <h2>Journey</h2><span id="time">—</span>
       <span class="spacer"></span>
       <button class="jump" id="eviction">Next eviction</button><button class="jump" id="lost">Next loss</button><button class="jump" id="return">Next return</button>
+      <button class="jump" id="loop" hidden>Next loop</button>
     </div>
     <div class="transport">
       <button id="play" title="Play or pause" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playSymbol" d="M6 4v16l13-8z"/></svg></button>
@@ -64,7 +65,7 @@
       <div class="row"><h2 id="selected">Frame</h2><span class="spacer"></span><span id="page">—</span></div>
       <div id="status" role="status">Awaiting input</div><div id="detail">No frame selected.</div>
       <dl id="pose"></dl>
-      <details class="evidence"><summary>Pose and match evidence</summary><dl id="match"></dl></details>
+      <details class="evidence" id="proof"><summary>Pose and match evidence</summary><dl id="match"></dl></details>
       <div class="coverage">
         <canvas id="mask" width="128" height="96" role="img" aria-label="Sampled depth support"></canvas>
         <div><small>Valid input depth</small><strong id="valid">—</strong><small>Blank is unmeasured</small></div>
@@ -84,6 +85,7 @@
   <form method="dialog"><button>Close</button></form><h2>Inspect a return</h2>
   <p>This offline snapshot shows the final, corrected map. The scrubber selects a historical camera and its measurements. It does not undo later observations.</p>
   <p>Drag to orbit, shift-drag to pan or scroll to zoom. Use the camera view to project the map into the selected frame. The path breaks at tracking loss and segment boundaries.</p>
+  <p>Next loop appears when the selected history includes a loop correction. In Orbit or Top with Trajectory enabled, an amber ring marks the predicted camera center and a mint dot marks the verified center. Both use the current coordinates of the return page. Their separation is the closure adjustment. It does not measure error against ground truth.</p>
   <p>Memory colors the selected page mint, other resident pages blue, and pages on disk grey. RAM only hides disk pages. Both show the pages available by the selected frame with their final corrected geometry. Snapshots of more than 32 resident pages omit this overlay.</p>
   <p>Coverage counts observations per Gaussian. Uncertainty uses support and contradictory depths. The frame score also uses inlier count and reprojection error. None of these scores is a calibrated probability.</p>
   <p>Blank space has no displayed sample. Occlusions and preview subsampling can also make gaps. The small mask shows sampled valid input depth. Its percentage uses all working pixels.</p>

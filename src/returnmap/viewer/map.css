@@ -69,6 +69,8 @@ strong {font-weight:400;font-size:20px;display:block}
 .journey {grid-row:2}
 .jump,#play,dialog button{border:1px solid var(--control)}
 .jump {font-size:12px}
+.jump[hidden] {display:none}
+.journey .row:first-child {flex-wrap:wrap}
 #play {height:34px;width:34px;padding:0;flex:none}
 #play svg {fill:currentColor;stroke:none}
 .transport {margin:14px 0 10px;gap:15px}
@@ -154,7 +156,6 @@ summary {cursor:pointer}
   .modes {gap:14px}
 }
 @media(max-width:600px) {
-  .journey .row:first-child {flex-wrap:wrap}
   .jump {font-size:12px;padding:0 7px}
   .journey .row:first-child #time {display:block;flex:1;text-align:right}
   .journey .row:first-child .spacer {display:block;flex:0 0 100%;height:0}

@@ -141,6 +141,19 @@ python scripts/context_study.py lounge "$lounge" "$lounge/lounge_trajectory.log"
 
 Use the corresponding `ret-ROUTE-hard` map for TUM RPY, Karlsruhe and KITTI 09. The other maps come from `limited-ROUTE` or `limited-walk-repair`. The two timed query processes write private JSONL predictions. Only their aggregate measurements can go in the public bundle.
 
+### Camera query memory
+
+Use two trusted clean checkouts. The probe compares 12 predetermined queries in both modes and runs each condition three times. Its time excludes hashing outputs. The worker peak includes that check. These probes are independent of the clock used for the journey comparisons.
+
+```sh
+git worktree add --detach work/camera-before 2d96e3c
+git worktree add --detach work/camera-after 4ec865d
+python scripts/profile_queries.py compare lounge work/results/ret-lounge-hard/common.rmap "$lounge" \
+  work/camera-before work/camera-after work/results/query-lounge/scores.json
+```
+
+For Bedroom, KITTI 09 and KITTI 05 replace the route, data directory and map with those used for their matching context checks. This check compares pixels, support, uncertainty and decisions. Whole-image PSNR and depth RMSE can differ in their final digits because the revised code uses masked reductions.
+
 ### Stereo flow
 
 At revision `03c2a5e`, run both tracking methods on each complete stereo recording. Use the unpaced command on Karlsruhe and both KITTI sequences, then the fixed rate on both KITTI sequences. Use new paths for each.
@@ -278,6 +291,7 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `walk-paced`, `ROUTE-background` | Moving foreground check at 0.2 Hz on walking RPY and unpaced on four RGB-D routes |
 | `limited-walk-repair` | Three searches on the repaired walking RPY prefix |
 | `context-ROUTE` | Same-map measured coverage on each of eight prefixes |
+| `query-ROUTE` | Read-only camera memory and output checks on four 64-anchor catalogs |
 | `ROUTE-stereo`, `ROUTE-stereo-paced` | Unpaced on three drives, then 0.2 Hz on the two KITTI routes |
 
 Each group in the published JSON identifies its measured revision. The stereo consistency check, the two correction checks and the failed walking prefix originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.

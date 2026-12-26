@@ -522,6 +522,32 @@ def context(data):
     return "Appearance", "Adjacent page support", body
 
 
+def query_memory(data):
+    body = "<p>Twelve evenly spaced withheld queries from the 64-anchor map. Three fresh processes per condition in alternating order. Every pose, decision and output byte matched across versions for the same mode. Each query includes decoding and reopening the map.</p>"
+    rows = []
+    for mode, label in (("single", "Matched page"), ("context", "With neighbors")):
+        for key, title in (("before", "Earlier"), ("after", "Revised")):
+            runs = data["methods"][mode][key]
+            rows.append(
+                [
+                    cell(label),
+                    cell(title),
+                    outcome(runs[0]["accepted"], 12),
+                    cell(median(r["peak_rss_bytes"] for r in runs), 2, 1 / MIB),
+                    cell(max(r["peak_rss_bytes"] for r in runs), 2, 1 / MIB),
+                    cell(median(r["cpu_p50_ms"] for r in runs), 2),
+                    cell(median(r["wall_p50_ms"] for r in runs), 1),
+                ]
+            )
+    body += table(
+        "Read-only query measurements",
+        "Mode|Version|Accepted|Median peak MiB|Max peak MiB|CPU ms|Wall ms",
+        rows,
+    )
+    body += "<p>Memory covers the whole worker, including verification. Times are the median of three per-run medians. The revised renderer also projects the primary page in strips and computes image errors without gathering pixel arrays. Acceptance here records a returned pose. See Adjacent page support for reference-based correctness and coverage.</p>"
+    return "Appearance", "Query memory", body
+
+
 def renderer(data):
     body = "<p>Three fresh processes per renderer. Each rendered the same thirty views on the unpaced balanced map. RGB, depth, uncertainty and coverage masks matched byte for byte. The map did not change.</p>"
     body += table(
@@ -752,6 +778,8 @@ def render(bundle):
             result = limited(data)
         elif kind == "context":
             result = context(data)
+        elif kind == "query_memory":
+            result = query_memory(data)
         elif kind == "renderer":
             result = renderer(data)
         elif kind == "no_eviction":

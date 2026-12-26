@@ -102,6 +102,16 @@ Supply a rigid 4 × 4 camera-to-world matrix. With no fixed page the named page 
 
 For an automatic loop, the verified historical view and motion prediction provide the endpoint residual. Their common ancestor stays fixed. A parent-path pose must have moved farther away or turned farther from the matched view. Excessive disagreement with the predicted motion rejects the loop. Each update changes pose rows and the correction log in one transaction. The traversal walks indexed parent links. Local Gaussian, anchor, annotation and frame payloads stay untouched. Resolve poses on read through `Store.trajectory()` and `Store.annotations()`. This is a tree correction, with no global bundle adjustment or robust multi-loop graph solve. A bad closure can still distort a map.
 
+### Inspect a loop
+
+```sh
+python examples/loop.py work/loop
+```
+
+Open `work/loop/loop.html`. Use **Next loop** with **Trajectory** enabled in Orbit or Top. An amber ring marks the predicted camera center and a mint dot marks the verified center. The evidence panel shows the translation, rotation and affected branch. Because subsequent corrections move both markers with the target page, their separation is independent of the final world frame. This is an adjustment to the online estimate. Accuracy needs a separate reference.
+
+The example uses a generated out-and-back walk, pins an annotation to a measured point at the turn, and checks that it follows its corrected page after reopening. The map stores positions in metres. The example reports the annotation displacement in millimetres. The button is hidden when the snapshot has no recorded loop event.
+
 ## Persistence and viewing
 
 Every processed frame, including a loss, has a timestamped receipt in the transaction that modified its map. SQLite uses full synchronous commits and a rollback journal. Reopen with a writer after an unclean exit so SQLite can recover any hot journal. Retry the last exact sample if its receipt is uncertain. The engine checks both timestamp and a digest of calibration and pixels. A different sample at the same timestamp fails. The previous optical-flow frame is deliberately transient. The next new observation has to relocalize.

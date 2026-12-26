@@ -178,6 +178,13 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
             )
         }
         event["pose"] = np.round(row["pose"], 7).ravel().tolist() if row["pose"] else None
+        if row["pose"] and (row.get("correction") or {}).get("before_local"):
+            # Express the pre-closure prediction in the same final target
+            # frame as the displayed pose. Later world corrections move both.
+            predicted = np.asarray(row["correction"]["before_local"])[:3, 3]
+            event["prediction"] = np.round(
+                transform(store.pose(row["page"]), predicted), 7
+            ).tolist()
         events.append(event)
     spacing = max(1, math.ceil(pages / max_points))
     per_page = max_points // max(1, math.ceil(pages / spacing))
