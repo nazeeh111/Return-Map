@@ -17,6 +17,10 @@ from .model import Frame, disk_bytes, peak_rss
 from .store import Store, checksum, pack
 from .vision import Estimate, choose_anchors, compare, match, observe, track
 
+# This marker replaces the cached level number and lives only until eviction.
+# The payload is level 1. A normal-pressure request cannot recover a finer copy.
+_COARSE_ONLY = object()
+
 
 def elapsed(t0):
     return (perf_counter() - t0) * 1000
@@ -492,14 +496,18 @@ class Mapper:
 
         if not created:
             start = perf_counter()
-            if page not in cache or cache[page][0] != level:
+            prior = cache.get(page)
+            if prior is not None and prior[0] in (level, _COARSE_ONLY):
+                cache.move_to_end(page)
+            else:
                 points = self.store.level(page, level)
                 if level == 0 and not len(points):
-                    level = 1
-                    points = self.store.level(page, 1)
-                insert(page, level, points)
-            else:
-                cache.move_to_end(page)
+                    # A pressure-loaded coarse copy remains valid after a
+                    # failed promotion. The next request needs no disk reads.
+                    points = prior[1] if prior is not None else self.store.level(page, 1)
+                    insert(page, _COARSE_ONLY, points)
+                else:
+                    insert(page, level, points)
             info["page_io_ms"] = elapsed(start)
         if (
             cfg.policy == "refined"
@@ -532,7 +540,7 @@ class Mapper:
             info["optimization_ms"] = elapsed(start)
             start = perf_counter()
             page = self.store.new_page(frame_id, world, obs, anchors, fine, coarse, parent=page)
-            insert(page, level, coarse if level else fine)
+            insert(page, _COARSE_ONLY if level else 0, coarse if level else fine)
             info["created"] = page
             info["page_io_ms"] += elapsed(start)
             local = np.eye(4)
@@ -543,7 +551,8 @@ class Mapper:
             and (frame_id % 3 == 0 or info["candidate"])
         ):
             start = perf_counter()
-            level, points = cache[page]
+            tier, points = cache[page]
+            level = 1 if tier is _COARSE_ONLY else tier
             data, conflicts = appearance.fuse(points, obs, local)
             info["conflicts"] = conflicts
             info["optimization_ms"] += elapsed(start)
@@ -551,7 +560,7 @@ class Mapper:
             self.store.set_level(page, level, data)
             if level == 0:
                 self.store.set_level(page, 1, appearance.reduce_level(data))
-            cache[page] = (level, data)
+            cache[page] = (tier, data)
             info["page_io_ms"] += elapsed(start)
         return page, local, world
 

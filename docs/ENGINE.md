@@ -83,6 +83,8 @@ The CPU renderer projects one page at a time. It keeps the full nearest-depth, s
 
 The live queue rejects the newest submission when full. Reaching capacity with at least two waiting frames or waiting one latency target selects coarse pages, suppresses fusion and reduces periodic loop candidates. Waiting two targets also skips optional rendering and periodic loop search. Recovery after loss still needs verification. The next input can return to normal once the queue drains. A synchronous integrator can explicitly pass `pressure=1` or `pressure=2`. A deadline miss is observable and is never treated as a dropped sample.
 
+A page created under pressure can have only a coarse payload. While it is resident the cache remembers that no finer copy exists. Fusion still writes the coarse level. Eviction drops this information. A page temporarily demoted under pressure can return to its recorded fine level when the queue clears. A failed promotion does not trigger more reads until eviction.
+
 The database reserves 45% of `disk_mib` for committed pages, leaving space for the rollback journal and overhead. A full database raises `BufferError` and rolls back the frame. Archive a snapshot and start a new map if necessary. Disk growth, map lookup time and correction time are not constant. The browser, snapshot creation, benchmark traces, callers' arrays and futures retained by callers have separate memory and disk costs.
 
 ## Corrections and notes

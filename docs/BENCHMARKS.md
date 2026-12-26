@@ -183,6 +183,17 @@ python scripts/compare_render.py work/old-renderer work/new-renderer \
   work/results/lounge-unpaced/balanced/map.rmap "$lounge" work/results/render-lounge/scores.json
 ```
 
+### Replay cache pressure
+
+To isolate repeated reads after a coarse admission, keep the accepted indices and pressure levels from an original balanced 0.2 Hz run. Use a trusted pre-change checkout at `4ec865d` and the updated source. The following commands use different new output directories.
+
+```sh
+PYTHONPATH=work/camera-after/src python scripts/check_paging.py lounge "$lounge" work/results/lounge-low/balanced work/old-cache
+PYTHONPATH=src python scripts/check_paging.py lounge "$lounge" work/results/lounge-low/balanced work/new-cache
+```
+
+Replace `lounge` and the input path with `kitti` and the KITTI 09 folder for the other drive. Compare `decisions_sha256` and `map_payload_sha256` across the two reports first. The digests cover decisions, poses, residency, render scores and stored map payloads. The diagnostic counts logical appearance reads and bytes returned to the mapper. Filesystem caching can change physical I/O. This replay has no wall-clock admission and cannot establish a latency improvement. Regenerating the original timed run on another host can produce a different admission schedule.
+
 ## External sparse baseline
 
 The [ORB-SLAM2](https://github.com/raulmur/ORB_SLAM2) headless driver is for an independent checkout. The executable remains local. It uses the upstream tracker, mapping, loop detection and vocabulary. The adapter disables the display, supplies compatibility includes for OpenCV 4 and modern C++, and sends a single pair per request. It receives the upstream tracking state and online pose. A lost-state matrix receives no pose credit.
