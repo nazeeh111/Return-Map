@@ -42,7 +42,7 @@ def test_correct_recovery_requires_a_cold_page_and_a_correct_pose(scoring):
             "similarity": 0.8,
             "retrieval_ms": 3.0,
             "through_render_ms": 7.0,
-            "fidelity": {"coverage": 0.75, "psnr_db": 18.0},
+            "fidelity": {"coverage": 0.75, "psnr_db": 18.0, "depth_rmse_m": 0.025},
         }
 
     rows = [
@@ -62,6 +62,7 @@ def test_correct_recovery_requires_a_cold_page_and_a_correct_pose(scoring):
         == 1
     )
     assert metrics["hard_novel"] == metrics["novel_accepts"] == 1
+    assert metrics["depth_rmse_m"]["n"] == 1 and metrics["depth_rmse_m"]["mean"] == 0.025
     assert metrics["coverage_per_withheld"] == 0.75 / 4
     assert metrics["success_through_render_ms"]["n"] == 1
     assert metrics["success_through_render_ms"]["p95"] == 7.0

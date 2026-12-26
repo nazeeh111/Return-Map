@@ -69,6 +69,7 @@ def replay(
     log=None,
     segment=False,
     resume=False,
+    codec=None,
 ):
     """Import a segment. Resume checks the last timestamp and exact pixels before any addition."""
     if start < 0 or (limit is not None and limit <= 0) or stride <= 0 or render_every < 0:
@@ -98,7 +99,7 @@ def replay(
         "max_latency_ms": 0.0,
         "peak_appearance_bytes": 0,
     }
-    with Mapper(path, config) as engine:
+    with Mapper(path, config, codec=codec) as engine:
         if segment:
             engine.begin_segment()
         offset = 0
@@ -158,7 +159,7 @@ def replay(
             del frame
         results.update(
             evictions=engine.evictions,
-            reservations=cfg.plan,
+            reservations=engine.store.reservations,
             peak_rss_bytes=peak_rss(),
             disk_bytes=disk_bytes(path),
         )

@@ -61,13 +61,26 @@ def array(blob, dtype, limit):
 
 
 class Store:
-    def __init__(self, path, config=None, *, readonly=False):
+    def __init__(self, path, config=None, *, readonly=False, codec=None):
+        # A caller-supplied codec has a separate application ID. Neither the database
+        # nor its metadata can select code to load.
+        self.codec = codec
+        app_id = APP_ID if codec is None else codec.application_id
+        if (
+            type(app_id) is not int
+            or not 0 < app_id < 2**31
+            or (codec is not None and app_id == APP_ID)
+        ):
+            raise ValueError("invalid appearance codec identifier")
         self.path = Path(path).resolve()
         exists = self.path.exists()
         if readonly and not exists:
             raise FileNotFoundError(self.path)
         if exists and (not self.path.is_file() or self.path.stat().st_size == 0):
             raise ValueError("refusing to initialize an existing empty or non-regular file")
+        if not exists:
+            self.cfg = config or Config()
+            self.reservations = self._reserve()
         mode = "ro" if readonly else ("rw" if exists else "rwc")
         self.db = sqlite3.connect(
             self.path.as_uri() + "?mode=" + mode, uri=True, isolation_level=None, timeout=5
@@ -80,7 +93,7 @@ class Store:
             self.db.execute("PRAGMA mmap_size=0")
             if exists:
                 if (
-                    self.scalar("PRAGMA application_id") != APP_ID
+                    self.scalar("PRAGMA application_id") != app_id
                     or self.scalar("PRAGMA user_version") != VERSION
                 ):
                     raise ValueError("unrecognized map or unsupported schema version")
@@ -90,10 +103,10 @@ class Store:
                 if config is not None and stored != config:
                     raise ValueError("reopen with the saved map configuration")
                 self.cfg = stored
+                self.reservations = self._reserve()
             else:
-                self.cfg = config or Config()
                 with self.write():
-                    self.db.execute(f"PRAGMA application_id={APP_ID}")
+                    self.db.execute(f"PRAGMA application_id={app_id}")
                     self.db.execute(f"PRAGMA user_version={VERSION}")
                     for stmt in SCHEMA.strip().split(";"):
                         if stmt.strip():
@@ -111,6 +124,20 @@ class Store:
         except BaseException:
             self.close()
             raise
+
+    def _reserve(self):
+        plan = self.cfg.plan
+        if self.codec is not None:
+            extra = self.codec.reserve(self.cfg)
+            if (
+                type(extra) is not int
+                or extra < 0
+                or plan["total"] + extra > self.cfg.memory_mib * MIB
+            ):
+                raise ValueError("codec does not fit the configured memory budget")
+            plan["codec"] = extra
+            plan["total"] += extra
+        return plan
 
     def scalar(self, sql, args=()):
         row = self.db.execute(sql, args).fetchone()
@@ -170,7 +197,7 @@ class Store:
             raise ValueError("appearance quota exceeded")
         if not np.isfinite(data["xyz"]).all() or not np.isfinite(data["sigma"]).all():
             raise ValueError("geometry exceeds selected representation")
-        raw = data.tobytes()
+        raw = data.tobytes() if self.codec is None else self.codec.encode(data)
         self.db.execute(
             "INSERT OR REPLACE INTO appearance VALUES(?,?,?,?)", (page, level, raw, checksum(raw))
         )
@@ -184,6 +211,8 @@ class Store:
         blob, digest = row
         if checksum(blob) != digest:
             raise ValueError(f"corrupt geometry on page {page}")
+        if self.codec is not None:
+            blob = self.codec.decode(blob, self.cfg.splats)
         points = array(blob, self.cfg.splat_dtype, self.cfg.splats)
         if not np.isfinite(points["xyz"]).all() or not np.isfinite(points["sigma"]).all():
             raise ValueError("invalid geometry")

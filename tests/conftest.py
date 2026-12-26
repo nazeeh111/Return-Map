@@ -22,3 +22,7 @@ def mapped(tmp_path):
             assert report["appearance_bytes"] <= DEMO_CONFIG.plan["resident_appearance"]
         assert mapper.evictions >= 2
     return path
+
+
+def pytest_addoption(parser):
+    parser.addoption("--spz-lib", help="path to an explicitly trusted optional SPZ test bridge")

@@ -99,7 +99,14 @@ def checkout():
         and b"SIL OPEN FONT LICENSE" in files["src/returnmap/viewer/OFL.txt"],
         "missing license text",
     )
-    for part in (b"appearance.py", b"raster.js", b"Public Sans", b"ORB-SLAM2", b"DiskChunGS"):
+    for part in (
+        b"appearance.py",
+        b"raster.js",
+        b"Public Sans",
+        b"ORB-SLAM2",
+        b"DiskChunGS",
+        b"Niantic SPZ",
+    ):
         require(part in files["NOTICE.md"], f"missing notice for {part!r}")
     return files
 

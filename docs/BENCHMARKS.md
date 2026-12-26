@@ -54,6 +54,26 @@ python scripts/measure.py "$route" "$source_dir" "work/$route-orb2" --method orb
 
 Use a C++14 compiler, POSIX, CMake 3.18+ and OpenCV 4 development files with core, features2d, imgcodecs, imgproc and calib3d. The Python wheel alone does not supply CMake metadata. Add `-DOpenCV_DIR=...` for a nonstandard location. Record initialization separately. The upstream mapper can continue work on its own threads. Frame latency ends at the tracking reply. Shutdown and initialization are included in whole-run time. There is no equivalent persistent dense map in this driver.
 
+## Compact Gaussian storage with SPZ
+
+The supplementary `spz` run uses the upstream [Niantic SPZ v2.0.9 CPU codec](https://github.com/nianticlabs/spz/tree/2613c8db96cd766349c82295b6cc93b64930ff6e). It runs the same balanced tracker, resident geometry, update rule, renderer and admission policy. Only the disk encoding changes. This isolates one published Gaussian compression method. It does not evaluate a second tracker. The separate `compact` control changes both the on-disk and resident precision.
+
+Build the optional bridge locally with a C++17 compiler and zlib. The checkout and executable stay outside the package.
+
+```sh
+git clone --depth 1 --branch v2.0.9 https://github.com/nianticlabs/spz.git work/spz
+test "$(git -C work/spz rev-parse HEAD)" = 2613c8db96cd766349c82295b6cc93b64930ff6e
+spz=work/spz/src/cc
+lib=work/spz-control.so
+c++ -std=c++17 -O3 -fPIC -shared -I"$spz" scripts/spz_control.cc \
+  "$spz/load-spz.cc" "$spz/splat-types.cc" "$spz/splat-c-types.cc" -lz -o "$lib"
+python -m pytest tests/test_codec.py --spz-lib "$lib"
+python scripts/measure.py "$route" "$source_dir" "work/$route-spz" --method spz --spz-lib "$lib" --hz 10
+python scripts/score.py "$route" "$reference" "work/$route-spz" --spz-lib "$lib" --output "work/$route-spz.json"
+```
+
+Use only a trusted bridge you built yourself. The scorer checks its binary digest against the timed run. The adapter converts local right-down-forward coordinates, log scale, opacity logits and degree-zero color, and uses an identity quaternion for each isotropic Gaussian. Observation and conflict counts are preserved in two additional bytes per sample. Storage metrics include that stream. The codec reserves 2 MiB plus 512 bytes per splat of staging and native scratch against the same working limit. RSS is measured independently. The `map.spzdb` benchmark file has its own application identifier, requires the bridge and cannot be mistaken for a portable Return Map. Only use locally produced measurement files.
+
 ## GPU systems
 
 No CUDA-capable device or NVIDIA toolchain was available on the Apple Silicon evaluation host. None of these projects' numbers are imported. Their native pipelines and hardware requirements prevent a like-for-like run here.

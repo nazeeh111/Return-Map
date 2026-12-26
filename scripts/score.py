@@ -99,7 +99,7 @@ def full_route(meta, trace, expected):
     )
 
 
-def evaluate(directory, route, poses):
+def evaluate(directory, route, poses, *, spz_lib=None):
     meta = json.loads((directory / "run.json").read_text())
     trace = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
     expected = json.loads(
@@ -163,7 +163,15 @@ def evaluate(directory, route, poses):
     if meta["method"] == "orb2":
         # External system does not expose comparable dense, paging or correction telemetry.
         return dict(meta, route=route, metrics=metrics)
-    with Store(directory / "map.rmap", readonly=True) as store:
+    codec = None
+    if meta["method"] == "spz":
+        from spz_control import SpzControl
+
+        codec = SpzControl(spz_lib)
+        if codec.digest != meta["codec"]["library_sha256"]:
+            raise ValueError("different SPZ library from the timed run")
+    db = directory / ("map.spzdb" if codec else "map.rmap")
+    with Store(db, readonly=True, codec=codec) as store:
         history = {r["frame"]: r["pose"] for r in store.trajectory()}
         if len(history) != len(active):
             raise ValueError("trace and map disagree")
@@ -243,8 +251,12 @@ def main():
     p.add_argument("reference", type=Path)
     p.add_argument("runs", type=Path, nargs="+")
     p.add_argument("--output", type=Path)
+    p.add_argument("--spz-lib", type=Path, help="same trusted SPZ bridge as the timed run")
     args = p.parse_args()
-    results = [evaluate(directory, args.route, args.reference) for directory in args.runs]
+    results = [
+        evaluate(directory, args.route, args.reference, spz_lib=args.spz_lib)
+        for directory in args.runs
+    ]
     if (
         len(
             {

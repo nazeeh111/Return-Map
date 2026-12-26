@@ -114,8 +114,8 @@ def locate(path, frame):
 class Mapper:
     """Process one frame at a time. Use Live for a bounded nonblocking input queue."""
 
-    def __init__(self, path, config=None):
-        self.store = Store(path, config)
+    def __init__(self, path, config=None, *, codec=None):
+        self.store = Store(path, config, codec=codec)
         self.cfg = self.store.cfg
         self.cache = OrderedDict()
         self.previous = self.page = self.local = None

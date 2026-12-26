@@ -175,7 +175,8 @@ def main():
     parser.add_argument("route", choices=ROUTES)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--method", choices=(*POLICIES, "orb2"), required=True)
+    parser.add_argument("--method", choices=(*POLICIES, "orb2", "spz"), required=True)
+    parser.add_argument("--spz-lib", type=Path, help="trusted local SPZ bridge")
     parser.add_argument("--orb-dir", type=Path, default=Path("work/orb-build"))
     parser.add_argument("--hz", type=float, required=True)
     parser.add_argument("--start", type=int, default=0)
@@ -189,8 +190,13 @@ def main():
     cv2.setNumThreads(1)
     cv2.setRNGSeed(42)
     cv2.ocl.setUseOpenCL(False)
+    codec = None
+    if args.method == "spz":
+        from spz_control import SpzControl
+
+        codec = SpzControl(args.spz_lib)
     cfg = Config(
-        policy="sparse" if args.method == "orb2" else args.method,
+        policy={"orb2": "sparse", "spz": "balanced"}.get(args.method, args.method),
         pages=args.pages,
         latency_ms=args.latency_ms,
         anchors=args.anchors,
@@ -225,7 +231,7 @@ def main():
         else:
             result = replay(
                 args.source,
-                args.output / "map.rmap",
+                args.output / ("map.spzdb" if codec else "map.rmap"),
                 cfg,
                 hz=args.hz,
                 start=args.start,
@@ -233,8 +239,11 @@ def main():
                 limit=args.limit,
                 render_every=args.render_every,
                 log=log,
+                codec=codec,
             )
     meta["duration_s"] = time.perf_counter() - start
+    if codec:
+        meta["codec"] = codec.report()
     meta["load_end"] = os.getloadavg()
     # Input hashing is outside the timed process window and never reads the reference.
     meta["identity"] = identify(args.route, args.source)
