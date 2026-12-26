@@ -26,6 +26,8 @@ python scripts/check_recorded.py "$lounge" "$lounge/lounge_trajectory.log" work/
 
 Each query starts in a new read-only session. Frame 907 is the withheld neighbour of a page created at 906. Frame 2845 is a geographically distant probe whose closest thumbnail identifies that same page. The wrong place must receive no pose or rendered image. Frame 1925 revisits the map after leaving the area. It must recover an evicted page, return a visible surface and meet the relative pose threshold. These indices were selected from previous results, including the same approach used to diagnose the guided search. They test regressions, not generalization. To reuse an existing verified prefix, pass `--catalog PATH/common.rmap`.
 
+The same command also opens a separate backup with `Live(segment=True)`. It submits the lookalike, then the withheld neighbor twice, using a reset camera clock. It closes and reopens the worker to check the duplicate again. Only the first two submissions may add receipts. This intentionally reordered check exercises restart behavior. It is excluded from chronological performance and recall measurements. The original catalog must remain byte-identical.
+
 ## Recordings
 
 Inputs are supplied separately under their own terms. [Input hashes](inputs.json) pin exactly what was used. No hosted data is fetched by the mapper or by the evaluation scripts.

@@ -97,6 +97,11 @@ def main():
         len(decode) != args.offers
         or live.accepted != len(rows)
         or counters["completed"] != len(rows)
+        or counters["committed"] != len(rows)
+        or counters["duplicates"]
+        or counters["lost"] != sum(r["status"] == "lost" for r in rows)
+        or counters["rendered"] != sum(r["rendered"] for r in rows)
+        or sum(counters["pressure"].values()) != len(rows)
         or counters["failed"]
         or counters["cancelled"]
         or live.accepted + live.dropped != args.offers

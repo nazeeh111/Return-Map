@@ -95,3 +95,52 @@ def test_one_slot_writer_does_not_force_coarse_until_waiting(tmp_path):
         assert row["pressure"] == 0 and row["coarse_ids"] == []
         second = engine.process(station(0.02, 0.1), backlog=1, wait_ms=cfg.latency_ms)
         assert second["pressure"] == 1
+
+
+def test_new_stream_has_no_motion_prior_and_retries_do_not_recount_events(tmp_path):
+    path = tmp_path / "survey.rmap"
+    cfg = replace(DEMO_CONFIG, latency_ms=1_000_000)
+    with pytest.raises(FileNotFoundError):
+        Live(path, segment=True)
+    assert not path.exists()
+    with Mapper(path, cfg) as mapper:
+        mapper.process(station(time=9.0))
+    with Live(path, segment=True) as stream:
+        start = stream.stats()
+        assert start["segment"] == 2 and start["committed"] == 0
+        assert start["mean_latency_ms"] is None and start["max_latency_ms"] is None
+        wrong = stream.submit(station(0.018, 0, wrong=True), evaluate=True).result()
+        assert wrong["status"] == "lost" and wrong["pose"] is None
+        returned = station(0.02, 0.1)
+        hit = stream.submit(returned, evaluate=True).result()
+        assert hit["status"] == "relocalized" and hit["segment"] == 2
+        duplicate = stream.submit(returned, evaluate=True).result()
+        assert duplicate["duplicate"]
+    end = stream.stats()
+    assert end["accepted"] == end["completed"] == 3
+    assert end["committed"] == sum(end["pressure"].values()) == 2
+    assert end["cold_matches"] == end["duplicates"] == end["lost"] == end["rendered"] == 1
+    assert end["deadline_misses"] == end["dropped"] == 0
+    assert 0 < end["mean_latency_ms"] <= end["max_latency_ms"]
+    assert 0 < end["peak_appearance_bytes"] <= cfg.plan["resident_appearance"]
+    assert end["sampled_peak_disk_bytes"] >= path.stat().st_size
+    with Live(path) as reopened:
+        assert reopened.submit(returned).result()["duplicate"]
+    again = reopened.stats()
+    assert (
+        again["segment"] == 2
+        and again["committed"] == again["rendered"] == again["cold_matches"] == 0
+    )
+    assert again["duplicates"] == 1
+    with Store(path, readonly=True) as db:
+        assert db.check()["frames"] == 3 and db.summary()["segments"] == 2
+
+
+def test_worker_deadline_counts_receipts_without_dropping(tmp_path):
+    cfg = replace(DEMO_CONFIG, latency_ms=1e-6)
+    with Live(tmp_path / "slow.rmap", cfg) as stream:
+        job = stream.submit(station(), evaluate=True)
+        assert job.result()["pressure"] == 2
+    result = stream.stats()
+    assert result["deadline_misses"] == result["pressure"]["tracking_first"] == 1
+    assert result["rendered"] == result["dropped"] == 0

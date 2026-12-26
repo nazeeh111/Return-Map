@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -20,7 +21,7 @@ from measure import provenance
 from retention import prefix
 from score import pose_error, reference
 
-from returnmap import Config, Store, locate_and_render
+from returnmap import Config, Live, Store, locate_and_render
 from returnmap.geometry import inverse
 from returnmap.recording import samples
 from returnmap.vision import observe
@@ -106,6 +107,45 @@ def verify(poses, created, cold, results):
     return {"lookalike": wrong, "withheld_neighbour": near, "later_return": later}
 
 
+def live_segment(path, source, target, expected_page):
+    """Rebase two recorded inputs on a fresh clock for a worker regression."""
+    before = digest(path)
+    with Store(path, readonly=True) as db:
+        previous = db.last_event()[0]
+        db.backup(target)
+    probes = {i: s for i, s in enumerate(samples(source)) if i in (NEIGHBOUR, LOOKALIKE)}
+    with Live(target, segment=True) as worker:
+        decoy = replace(probes[LOOKALIKE].decode(), time=0.0)
+        bad = worker.submit(decoy, evaluate=True).result()
+        if bad["status"] != "lost" or bad["pose"] is not None or bad["fidelity"] is not None:
+            raise RuntimeError("lookalike created a pose or render in the new stream")
+        del decoy
+        actual = replace(probes[NEIGHBOUR].decode(), time=0.1)
+        good = worker.submit(actual, evaluate=True).result()
+        if good["status"] != "relocalized" or good["page"] != expected_page or not good["cold"]:
+            raise RuntimeError("new stream did not relocalize to the evicted page")
+        if not worker.submit(actual).result()["duplicate"]:
+            raise RuntimeError("new stream repeated a commit")
+    stats = worker.stats()
+    with Live(target) as restarted:
+        if not restarted.submit(actual).result()["duplicate"]:
+            raise RuntimeError("reopened stream forgot its cursor")
+    with Store(target, readonly=True) as db:
+        if db.check()["frames"] != previous + 2 or db.summary()["segments"] != 2:
+            raise RuntimeError("unexpected segment or receipt count")
+    if digest(path) != before or not (
+        stats["committed"] == 2
+        and stats["cold_matches"] == stats["lost"] == stats["duplicates"] == 1
+    ):
+        raise RuntimeError("live check changed the catalog or miscounted receipts")
+    return {
+        "order": [LOOKALIKE, NEIGHBOUR, NEIGHBOUR],
+        "page": expected_page,
+        "retry_at_restart": True,
+        "worker": stats,
+    }
+
+
 def run(source, poses_file, out, existing=None):
     version = provenance()
     cv2.setNumThreads(1)
@@ -116,6 +156,7 @@ def run(source, poses_file, out, existing=None):
     if existing is None:
         prefix(source, path, Config(), STOP)
     frames, created, cold, predictions = predict(path, source)
+    new_stream = live_segment(path, source, out / "live.rmap", predictions[NEIGHBOUR]["page"])
     expected = json.loads(
         (Path(__file__).resolve().parents[1] / "docs" / "inputs.json").read_text()
     )["lounge"]
@@ -129,6 +170,7 @@ def run(source, poses_file, out, existing=None):
         frames=frames,
         cold_pages=len(cold),
         map_unchanged=True,
+        live_segment=new_stream,
         **verify(poses, created, cold, predictions),
     )
     (out / "scores.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

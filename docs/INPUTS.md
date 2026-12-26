@@ -22,6 +22,10 @@ Here `stamp` is the sensor time, `rgb` is a uint8 array of shape H × W × 3 in 
 
 An `accepted` submission has a future. Only a successful call to the mapper increments `completed`. This includes a lost pose or a duplicate receipt. A rejected full-queue offer increments `dropped`. A pending cancellation takes effect when the worker dequeues it. After the producer calls `close()`, `completed + failed + cancelled == accepted` and all queued and active sensor bytes should be zero. Inspect individual futures for the cause of a failure.
 
+After closing the previous worker, use `Live(path, segment=True)` for a new stream on that map. The clock may restart. The first observation must earn a pose from the catalog before fusion can resume. Opening the worker alone adds no receipt. After a restart in the same stream, use `Live(path)` to keep the last committed timestamp and retry its exact input safely.
+
+Counters belong to the current worker. `completed` counts successful submissions, including retries. `committed` counts new receipts. Only those receipts contribute to `pressure`, `lost`, `cold_matches`, `rendered`, `peak_appearance_bytes` and the sampled disk high-water mark. An accepted match still needs an external reference to establish correctness. `mean_latency_ms`, `max_latency_ms` and `deadline_misses` cover every successful submission through worker completion, including admission, copying and queue time. They exclude producer-side decoding and user callbacks. `peak_rss_bytes` is the operating system's high-water mark for the entire process since startup, or null if unavailable. These counters retain no growing history.
+
 ## Paired image manifest
 
 The first JSON line is a header. Each next line contains one pair. Paths are relative to the manifest directory and cannot escape it. Intensity and color images can be 8-bit greyscale or three-channel PNG or JPEG. Supply depth as 16-bit unsigned PNG. JPEGs must have a baseline, extended sequential or progressive frame header within the first MiB. Use a positive depth scale in stored units per metre.

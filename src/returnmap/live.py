@@ -2,16 +2,23 @@
 
 from collections import deque
 from concurrent.futures import Future
+from pathlib import Path
 from threading import Condition, Thread, current_thread
 from time import perf_counter
 
 from .mapper import Mapper
+from .model import peak_rss
 
 
 class Live:
     """Submit returns a Future, or None when the queue is full. The producer owns results."""
 
-    def __init__(self, path, config=None):
+    def __init__(self, path, config=None, *, segment=False):
+        """Set segment=True only when starting a new stream on an existing map."""
+        if type(segment) is not bool:
+            raise ValueError("segment must be boolean")
+        if segment and not Path(path).is_file():
+            raise FileNotFoundError(path)
         self.ready = Future()
         self._available = Condition()
         self._jobs = deque()
@@ -19,12 +26,16 @@ class Live:
         self.dropped = self.accepted = self.high_water = 0
         self._completed = self._failed = self._cancelled = 0
         self._queued = self._peak_queued = self._working = self._peak_input = 0
-        self.worker = Thread(target=self._run, args=(path, config), name="return-map")
+        self._duplicates = self._lost = self._cold = self._rendered = self._over = 0
+        self._pressure = [0, 0, 0]
+        self._total_ms = self._maximum_ms = 0.0
+        self._peak_appearance = self._peak_storage = 0
+        self.worker = Thread(target=self._run, args=(path, config, segment), name="return-map")
         self.worker.start()
         self.ready.result()
 
     def stats(self):
-        """Return one consistent sample of queue counters and owned sensor payload bytes."""
+        """Return a consistent sample of queue, outcome and resource counters."""
         with self._available:
             return {
                 "accepted": self.accepted,
@@ -39,12 +50,46 @@ class Live:
                 "active_bytes": self._working,
                 "peak_input_bytes": self._peak_input,
                 "closed": self.closed,
+                "segment": self.segment,
+                "committed": self._completed - self._duplicates,
+                "duplicates": self._duplicates,
+                "lost": self._lost,
+                "cold_matches": self._cold,
+                "rendered": self._rendered,
+                "pressure": dict(zip(("normal", "coarse", "tracking_first"), self._pressure)),
+                "deadline_misses": self._over,
+                "mean_latency_ms": self._total_ms / self._completed if self._completed else None,
+                "max_latency_ms": self._maximum_ms if self._completed else None,
+                "peak_appearance_bytes": self._peak_appearance,
+                "sampled_peak_disk_bytes": self._peak_storage,
+                "peak_rss_bytes": peak_rss(),
             }
 
-    def _run(self, path, config):
+    def _record(self, info, arrival):
+        # Successful submissions include exact retries. Count their elapsed
+        # time once, without reusing any historical pressure or pose event.
+        elapsed = (perf_counter() - arrival) * 1000
+        self._completed += 1
+        self._total_ms += elapsed
+        self._maximum_ms = max(self._maximum_ms, elapsed)
+        self._over += int(elapsed > self.cfg.latency_ms)
+        if info["duplicate"]:
+            self._duplicates += 1
+            return
+        self._pressure[info["pressure"]] += 1
+        self._lost += int(info["status"] == "lost")
+        self._cold += int(info["cold"] and info["candidate"] is not None)
+        self._rendered += int(info["fidelity"] is not None)
+        self._peak_appearance = max(self._peak_appearance, info["appearance_bytes"])
+        self._peak_storage = max(self._peak_storage, info["pending_disk_bytes"], info["disk_bytes"])
+
+    def _run(self, path, config, segment):
         future = None
         try:
             with Mapper(path, config) as engine:
+                if segment:
+                    engine.begin_segment()
+                self.segment = engine.segment
                 self.cfg = engine.cfg
                 self.ready.set_result(None)
                 while True:
@@ -78,7 +123,7 @@ class Live:
                         if not running:
                             self._cancelled += 1
                         elif error is None:
-                            self._completed += 1
+                            self._record(info, arrival)
                         else:
                             self._failed += 1
                     if running:
