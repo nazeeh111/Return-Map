@@ -201,6 +201,10 @@ def test_published_report_matches_the_plan(study_module):
     render["methods"]["banded"][1]["sha256"] = "0" * 64
     with pytest.raises(ValueError, match="different rendered"):
         study_module.check_renderer(render)
+    walk = deepcopy(bundle["groups"]["limited-walk-repair"]["data"])
+    walk["methods"]["guided"]["novel"] = 1
+    with pytest.raises(ValueError, match="distance needs a complete reference"):
+        study_module.check_limited(walk, "walk", bundle["inputs"]["walk"]["frames"])
     group = bundle["groups"]["limited-lounge"]["data"]
     group["methods"]["balanced"]["projected_verified"] = 1
     with pytest.raises(ValueError, match="unexpected projected"):
@@ -252,7 +256,7 @@ def test_failed_prefix_is_never_credited_as_queries(study_module):
 def test_background_motion_runs_keep_the_initial_failure_and_their_own_config(study_module):
     plan = study_module.inventory()
     assert plan["limited-walk"][0] == "no_eviction"
-    assert plan["limited-walk-repair"][:3] == ("limited", "walk", study_module.MOTION)
+    assert plan["limited-walk-repair"][:3] == ("limited", "walk", study_module.MOTION_SCORE)
     assert plan["walk-paced"][3:] == (0.2, {"balanced", "background"})
     for method in ("background", "balanced"):
         config = asdict(Config(background_flow=method == "background"))

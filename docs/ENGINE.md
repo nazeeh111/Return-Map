@@ -122,3 +122,17 @@ python scripts/check_restart.py stopped.rmap pairs/journey.jsonl work/restart-ch
 ```
 
 The check copies the files, attempts a read-only lookup and lets SQLite recover the copy if required. It replays the last durable observation, requires that the map's bytes remain identical, commits the following pair, closes the writer and verifies the new pair is now a duplicate. It needs at least one subsequent pair. This check does not repair media corruption or back up an active writer. For continuing an import use `--resume` as described in the [input guide](INPUTS.md).
+
+
+### Force an interrupted geometry update
+
+From a checkout on a filesystem that supports SQLite rollback journals, use a **new private directory**. The diagnostic creates a disposable database. Its only input is a recording.
+
+```sh
+python scripts/check_interruption.py lounge "$lounge" work/crash-lounge
+python scripts/check_interruption.py kitti "$kitti09" work/crash-kitti
+```
+
+The child commits 17 frames, checks the map and records its file digest. On frame 18, a two-page SQLite cache forces the uncommitted geometry update to spill to the database. A temporary trigger terminates only the child immediately after it inserts the receipt, inside the transaction. The test requires changed database bytes and a [hot rollback journal](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals). A read-only open of the copy must fail. The writable open must restore the exact earlier file bytes. The last committed input must be a duplicate. The next input must commit once and be recognized as a duplicate on the next restart. The original interrupted database and journal remain together for inspection.
+
+The test fails if the chosen recording does not produce a spill. It exercises process interruption with a deliberately small database cache. It cannot establish durability after media failure, loss of the journal or sudden power loss.

@@ -102,3 +102,15 @@ test("Lounge separates the known failure and both coverage denominators",()=>{
     assert.ok(body.includes(">"+value+"</td>"),value);
   }
 });
+
+
+test("walking repair keeps unscored responses and withholds unsupported distances",()=>{
+  const repair=panels.find(p=>p.id==="limited-walk-repair");
+  if(!repair) return;
+  assert.ok(panels.some(p=>p.id==="limited-walk"));
+  assert.match(repair.body,/>Unscored</);
+  assert.match(repair.body,/44 later queries/);
+  assert.match(repair.body,/>10\/19<\/td>/);
+  assert.match(repair.body,/>14\/19<\/td>/);
+  assert.equal(repair.body.match(/<td>—<\/td><td>—<\/td>/g).length,3);
+});

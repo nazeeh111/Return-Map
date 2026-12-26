@@ -21,6 +21,7 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+MOTION_SCORE = "f84b8f873c755553ef64816431959eceb3ff0cfc"
 MOTION = "40ddbef5b0deb7ebff3dcc2a50f1d7dc380bcdba"
 LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
@@ -37,6 +38,8 @@ SOURCE_DIGEST = {
     LIVE: "052a613ffaf5a6246641d7d1ff8cee2d8cadc9ee72a28b9cf54eba3ae33b5f74",
     COLOR: "4b8dd4c64987f6da1e60000cdb2f705a9943402ab2e840244850aed3915e6598",
 }
+# Scoring-only fix, no change to the mapper or the query code.
+SOURCE_DIGEST[MOTION_SCORE] = SOURCE_DIGEST[MOTION]
 PREFIX = {
     "xyz": 398,
     "walk": 432,
@@ -114,7 +117,7 @@ def inventory():
     group("walk-paced", "journey", "walk", MOTION, 0.2, "balanced background")
     for route in ("walk", "tum", "xyz", "lounge"):
         group(route + "-background", "journey", route, MOTION, 0, "balanced background")
-    group("limited-walk-repair", "limited", "walk", MOTION)
+    group("limited-walk-repair", "limited", "walk", MOTION_SCORE)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -370,11 +373,16 @@ def check_limited(data, route, frames):
         if data.get("background_flow"):
             counts(row, "unscored_accepts", "missing_page_references", "distance_unscored")
             require(
-                row["missing_page_references"] <= data["cold_pages"] + 3
+                row["missing_page_references"]
+                == methods["balanced"]["missing_page_references"]
+                <= data["cold_pages"] + 3
+                and row["distance_unscored"] == methods["balanced"]["distance_unscored"]
                 and row["distance_unscored"] + row["novel"] <= total
                 and (not row["missing_page_references"] or row["distance_unscored"] == total),
                 "distance needs a complete reference",
             )
+        else:
+            require(not row.get("unscored_accepts"), "unexpected unscored acceptance")
         require(
             row["correct_cold"]
             + row["wrong_accepts"]
@@ -649,11 +657,7 @@ def check_group(name, data, expected):
                 "retained slots or query count differs",
             )
             require(
-                row["correct_cold"]
-                + row["warm_choices"]
-                + row["wrong_accepts"]
-                + row["abstained"]
-                + row.get("unscored_accepts", 0)
+                row["correct_cold"] + row["warm_choices"] + row["wrong_accepts"] + row["abstained"]
                 == row["withheld"],
                 "unaccounted query",
             )
@@ -718,7 +722,7 @@ def check_group(name, data, expected):
     elif kind == "recovery":
         check_recovery(data, route, expected["frames"])
     elif kind == "limited":
-        if revision == MOTION:
+        if revision == MOTION_SCORE:
             check_motion_prefix(data)
         else:
             require(not data.get("background_flow"), "unexpected motion repair")
@@ -756,7 +760,7 @@ def collect(root, partial=False):
         if partial and not file.exists():
             continue
         data = json.loads(file.read_text())
-        if kind == "limited" and version == MOTION:
+        if kind == "limited" and version == MOTION_SCORE:
             path = file.with_name("common.rmap")
             require(data["shared_map_sha256"] == file_digest(path), "different repaired map")
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:

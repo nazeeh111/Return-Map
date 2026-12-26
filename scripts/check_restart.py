@@ -32,7 +32,7 @@ def digest(path):
     return h.digest()
 
 
-def verify(source, recording, out):
+def verify(source, recording, out, *, expected_digest=None):
     def files():
         if any(Path(str(source) + suffix).exists() for suffix in ("-wal", "-shm")):
             raise ValueError("expected a stopped rollback-journal map")
@@ -50,6 +50,7 @@ def verify(source, recording, out):
         shutil.copyfile(str(source) + suffix, str(copy) + suffix)
     if files() != initial:
         raise ValueError("source changed during the copy")
+    error = None
     try:
         with Store(copy, readonly=True) as db:
             first = db.last_event()
@@ -57,6 +58,7 @@ def verify(source, recording, out):
         # A read-only connection cannot roll back a hot journal.
         if "readonly" not in str(exc).lower() and "read-only" not in str(exc).lower():
             raise
+        error = getattr(exc, "sqlite_errorname", None)
         first = None
 
     with Mapper(copy) as writer:
@@ -69,6 +71,8 @@ def verify(source, recording, out):
         if item is None or item.time != last[2]:
             raise ValueError("the recording does not contain the last timestamp")
         contents = digest(copy)
+        if expected_digest is not None and contents != expected_digest:
+            raise RuntimeError("recovery changed the last committed database")
         reply = writer.process(item.decode(writer.cfg.input_pixels))
         if not reply["duplicate"] or writer.last != before["frames"] or digest(copy) != contents:
             raise RuntimeError("retry modified the map")
@@ -88,6 +92,8 @@ def verify(source, recording, out):
     return {
         "initial_journal_bytes": initial.get("-journal", (0,))[0],
         "read_only_succeeded": first is not None,
+        "read_only_error": error,
+        "rollback_byte_identical": True if expected_digest is not None else None,
         "durable_frames": before["frames"],
         "durable_pages": before["pages"],
         "retry_byte_identical": True,
