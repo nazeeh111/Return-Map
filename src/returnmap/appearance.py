@@ -11,6 +11,20 @@ from .geometry import inverse, project, transform
 from .model import SPLAT
 
 
+def _initial_color(obs, y, x, filtered):
+    """Prefilter RGB only inside a patch of measured, depth-compatible samples."""
+    color = obs.rgb[y, x]
+    if filtered and len(color):
+        kernel = np.ones((3, 3), np.uint8)
+        near = cv2.erode(obs.depth, kernel)[y, x]
+        far = cv2.dilate(obs.depth, kernel)[y, x]
+        tolerance = 0.04 + near * (0.14 if obs.camera.baseline else 0.05)
+        interior = (near > 0) & (far - near < tolerance)
+        low = cv2.GaussianBlur(obs.rgb, (3, 3), 0.9, borderType=cv2.BORDER_REPLICATE)
+        color[interior] = low[y[interior], x[interior]]
+    return color
+
+
 def build(obs, cfg, coarse_only=False):
     if cfg.policy == "sparse":
         return np.empty(0, SPLAT), np.empty(0, SPLAT)
@@ -31,7 +45,7 @@ def build(obs, cfg, coarse_only=False):
     y, x, z = y[keep], x[keep], z[keep]
     points = np.zeros(len(z), SPLAT)
     points["xyz"] = obs.camera.unproject(np.column_stack((x, y)), z)
-    points["rgb"] = obs.rgb[y, x]
+    points["rgb"] = _initial_color(obs, y, x, cfg.filter_color and not coarse_only)
     points["sigma"] = step * 0.52 * z / obs.camera.fx
     points["alpha"] = 230
     points["observations"] = 1

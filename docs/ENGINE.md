@@ -25,6 +25,8 @@ Return Map uses a single SQLite file and a single writer. There is no service, d
 
 The equal-cost anchor experiment changes only the anchors on copies of a common map. Whole-journey paging and balanced comparisons also vary fusion. The policies are local controls, independent of named external systems.
 
+The optional `--filter-color` flag on replay works with a retention policy. It averages the initial RGB value with a 3 × 3 Gaussian kernel at standard deviation 0.9 pixels. A single missing depth or a range spread larger than 4 cm plus 5% of the nearest depth (14% on stereo) keeps the original central sample. Depth, support, alpha, center, sample count and update weights are unchanged. The temporary neighborhood images use the preprocessing allocation. This step is skipped when only a coarse page is admitted. It cannot fill holes.
+
 ## Guided search after a refusal
 
 `return-map locate MAP SEGMENT --guided` first runs the usual search. A verified pose or an ambiguity ends that search. If no candidate verifies, a second pass may examine twice as many thumbnails, up to 64. It uses a smaller set of reliable correspondences to propose a transform. That seed cannot be accepted. It predicts where to find further mutual descriptor matches with compatible depth. A second robust fit must meet the full inlier requirement and pass an independent probe test. No second vocabulary, image or feature array is stored.

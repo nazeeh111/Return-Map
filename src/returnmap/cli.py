@@ -69,6 +69,12 @@ def parser():
     r.add_argument(
         "--fit", action="store_true", help="reduce working resolution to fit the reservation limit"
     )
+    r.add_argument(
+        "--filter-color",
+        action="store_true",
+        default=None,
+        help="average keyframe colors over measured, continuous surfaces",
+    )
     r.add_argument("--latency-ms", type=float)
     r.add_argument("--policy", choices=POLICIES)
     for name, helptext in [

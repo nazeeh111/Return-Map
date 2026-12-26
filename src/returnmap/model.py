@@ -136,8 +136,11 @@ class Config:
     near: float = 0.15
     far: float = 70.0
     latency_ms: float = 100.0
+    filter_color: bool = False
 
     def __post_init__(self):
+        if type(self.filter_color) is not bool:
+            raise ValueError("filter_color must be boolean")
         if self.policy not in POLICIES:
             raise ValueError(f"unknown policy {self.policy}")
         for key in (
