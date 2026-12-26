@@ -68,11 +68,12 @@ def test_correct_recovery_requires_a_cold_page_and_a_correct_pose(scoring):
     assert metrics["success_through_render_ms"]["p95"] == 7.0
 
 
-def test_load_reference_only_accepts_close_timestamps(tmp_path, scoring):
+@pytest.mark.parametrize("route", ["tum", "walk", "xyz"])
+def test_load_reference_only_accepts_close_timestamps(tmp_path, scoring, route):
     score, _ = scoring
     path = tmp_path / "ref.txt"
     path.write_text("# test poses\n0.0 1 2 3 0 0 0 1\n1.0 4 5 6 0 0 0 1\n")
-    ref = score.reference("tum", path, [{"time": 0.1, "input": 0}, {"time": 0.99, "input": 1}])
+    ref = score.reference(route, path, [{"time": 0.1, "input": 0}, {"time": 0.99, "input": 1}])
     assert set(ref) == {1}
     np.testing.assert_array_equal(ref[1][:3, 3], [4.0, 5.0, 6.0])
 
@@ -154,3 +155,26 @@ def test_reference_roundoff_cannot_hide_a_small_rotation(scoring):
     for bad in (np.diag([-1.0, 1, 1, 1]), np.diag([1.1, 1, 1, 1])):
         with pytest.raises(ValueError, match="not near"):
             score.normalize_rotation(bad)
+
+
+@pytest.mark.parametrize("route", ["kitti", "kitti05"])
+def test_all_kitti_sequences_use_camera_poses_and_outdoor_threshold(tmp_path, scoring, route):
+    score, retention = scoring
+    path = tmp_path / "camera.txt"
+    np.savetxt(path, np.repeat(np.eye(4)[:3].reshape(1, 12), 2, axis=0))
+    poses = score.reference(route, path, [])
+    assert set(poses) == {0, 1}
+    estimated = np.eye(4)
+    estimated[0, 3] = 1
+    measurement = {
+        "input": 1,
+        "source": 1,
+        "page": 1,
+        "local": estimated,
+        "similarity": 1,
+        "retrieval_ms": 1,
+        "through_render_ms": 2,
+        "fidelity": {"coverage": 0.72, "depth_rmse_m": 0.2, "psnr_db": 15},
+    }
+    assert retention.score([measurement], {1: 0}, {1}, poses, route)["correct_cold"] == 1
+    assert retention.score([measurement], {1: 0}, {1}, poses, "walk")["wrong_accepts"] == 1

@@ -9,7 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
-from identify_inputs import ROUTES
+from identify_inputs import KITTI, ROUTES, TUM
 
 from returnmap import Store
 from returnmap.geometry import angle, inverse
@@ -50,10 +50,10 @@ def reference(route, path, rows, *, normalize=True):
                 if index != len(poses):
                     raise ValueError("non-contiguous reference trajectory")
                 poses[index] = np.array([next(src).split() for _ in range(4)], float)
-    elif route == "kitti":
+    elif route in KITTI:
         for i, mat in enumerate(np.loadtxt(path).reshape(-1, 3, 4)):
             poses[i] = np.vstack([mat, [0.0, 0.0, 0.0, 1.0]])
-    elif route == "tum":
+    elif route in TUM:
         table = np.loadtxt(path)
         for row in rows:
             if "time" not in row:
@@ -74,7 +74,7 @@ def reference(route, path, rows, *, normalize=True):
             poses[i] = m
     else:
         raise ValueError("unknown route")
-    if normalize and route in ("lounge", "bedroom", "kitti"):
+    if normalize and route in ("lounge", "bedroom", *KITTI):
         return {i: normalize_rotation(m) for i, m in poses.items()}
     return poses
 
@@ -226,7 +226,7 @@ def evaluate(directory, route, poses, *, spz_lib=None):
             continue
         relative = inverse(ref[origin[target]]) @ ref[row["input"]]
         t, a = pose_error(row["match_local"], relative)
-        verified += int(t <= (3 if route == "kitti" else 0.25) and a <= 12)
+        verified += int(t <= (3 if route in KITTI else 0.25) and a <= 12)
         if row["correction"]:
             before.append(pose_error(row["correction"]["before_local"], relative)[0])
             after.append(t)

@@ -38,5 +38,29 @@
     "input_sha256": "858419eccbf2db560d4ce84c4e17299c5f6fecf45a868727dab5a686d4277593",
     "reference_sha256": "97ad1eb4e8bb31afc3a1dd60f5e696579e85ad0042158cb1e8ee60c1c60a6de6",
     "frames": 21931
+  },
+  "xyz": {
+    "route": "xyz",
+    "input_files": 1598,
+    "input_bytes": 478351206,
+    "input_sha256": "2fdd4c961f36e182aa45ad9d589aadaca24fa976317bddae5bc2717a29173808",
+    "reference_sha256": "aac0319a6ef4e1cdf61e779d2152b95aa7e9f7b1749d6d18717b43ddabffede2",
+    "frames": 797
+  },
+  "walk": {
+    "route": "walk",
+    "input_files": 1784,
+    "input_bytes": 578359194,
+    "input_sha256": "6043fd44f6c15f334e5ac745fa97035c3b1043c39d69420081ab4efc46234a5d",
+    "reference_sha256": "9a565a8ea40b6c009c861c955341dd92c2c05924bca33909d0d5283f7bd59739",
+    "frames": 866
+  },
+  "kitti05": {
+    "route": "kitti05",
+    "input_files": 5524,
+    "input_bytes": 1462372775,
+    "input_sha256": "b70feb4ef213fa30637b3581d6239a0a4633bb2ce562ae3a80f5f148bc8d5e7f",
+    "reference_sha256": "56420ca617a1eb446b2955d187ba4af2912af54a8b458de0602ab3636b43f297",
+    "frames": 2761
   }
 }

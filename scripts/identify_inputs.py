@@ -7,12 +7,14 @@ import hashlib
 import json
 from pathlib import Path
 
-ROUTES = ("tum", "karlsruhe", "lounge", "kitti", "bedroom")
+KITTI = ("kitti", "kitti05")
+TUM = ("tum", "xyz", "walk")
+ROUTES = (*TUM, "karlsruhe", "lounge", *KITTI, "bedroom")
 
 
 def identify(route: str, root: Path, reference: Path | None = None):
     def files():
-        if route == "kitti":
+        if route in KITTI:
             yield root / "calib.txt"
             yield root / "times.txt"
             for n in range(len((root / "times.txt").read_text().splitlines())):
@@ -23,7 +25,7 @@ def identify(route: str, root: Path, reference: Path | None = None):
             for i in range(len(list(root.glob("I1_*.png")))):
                 yield root / f"I1_{i:06}.png"
                 yield root / f"I2_{i:06}.png"
-        elif route == "tum":
+        elif route in TUM:
             for name in ("rgb", "depth"):
                 listing = root / (name + ".txt")
                 yield listing

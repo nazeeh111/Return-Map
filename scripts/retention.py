@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from identify_inputs import ROUTES, identify
+from identify_inputs import ROUTES, TUM, identify
 from measure import provenance
 from score import pose_error, reference, stats
 
@@ -131,7 +131,7 @@ def predict(store, source, created, cold, stop, delta, guided=False, *, later=No
 
 
 def score(rows, created, cold, ref, route):
-    indoor = route in ("tum", "lounge", "bedroom")
+    indoor = route in (*TUM, "lounge", "bedroom")
     xyz = np.array([ref[i][:3, 3] for i in created.values() if i in ref])
     if len(xyz) != len(created):
         raise ValueError("missing prefix reference poses")

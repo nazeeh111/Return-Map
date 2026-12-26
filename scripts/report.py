@@ -15,6 +15,9 @@ ROUTES = {
     "karlsruhe": "Karlsruhe 0019",
     "lounge": "Stanford Lounge",
     "kitti": "KITTI 09",
+    "kitti05": "KITTI 05",
+    "xyz": "TUM Freiburg 1 XYZ",
+    "walk": "TUM Freiburg 3 walking RPY",
     "bedroom": "Redwood Bedroom",
 }
 NAMES = {
@@ -87,6 +90,8 @@ def journey(name, runs):
     n = runs[0]["metrics"]["offered"]
     rate = f"{hz:g} Hz" if hz else "Unpaced"
     note = "Fixed-rate replay" if hz else "Unpaced check"
+    if name.endswith("-extra"):
+        note = "Additional recording"
     if name.endswith("-final"):
         note = "After repair"
     if name.endswith("-low"):

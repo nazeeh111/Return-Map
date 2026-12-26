@@ -33,6 +33,9 @@ Inputs are supplied separately under their own terms. [Input hashes](inputs.json
 | ID | Sensor and reference | Selected files |
 | --- | --- | --- |
 | `tum` | [TUM Freiburg 1 RPY](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download), RGB-D and motion capture | `rgbd_dataset_freiburg1_rpy`, `groundtruth.txt` |
+| `xyz` | [TUM Freiburg 1 XYZ](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/), RGB-D and motion capture | [Recording folder](https://github.com/ijustride/rgbd-vo/tree/e7745076dd0727c46197331acb511f48cbea746e/data), `groundtruth.txt` |
+| `walk` | [TUM Freiburg 3 walking RPY](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/), RGB-D and motion capture | [Recording folder](https://github.com/lmaddira/SLAM-project/tree/880928a6860a76ba452e4ef3ea1cacff65af15c1/seq/rgbd_dataset_freiburg3_walking_rpy), `groundtruth.txt` |
+| `kitti05` | [KITTI 05](https://www.cvlibs.net/datasets/kitti/eval_odometry.php), greyscale stereo and left-camera trajectory | [Data folder](https://github.com/rotogni/feature-based_stereo_vo/tree/2d52ee0589654b42b23ecf184e4c5806f155fc7a/Datasets/kitti) with `05` and `poses/05.txt` |
 | `karlsruhe` | [Karlsruhe stereo sequences](https://www.cvlibs.net/datasets/karlsruhe_sequences/), drive 0019, approximate GPS/IMU positions | `2010_03_09_drive_0019`, sibling calibration file and `insdata.txt` |
 | `lounge` | [Zhou and Koltun, Dense Scene Reconstruction with Points of Interest](https://qianyi.info/scenedata.html), RGB-D with estimated poses | [Open3D Lounge archive](https://github.com/isl-org/open3d_downloads/releases/tag/20220301-data), `color`, `depth`, `lounge_trajectory.log` |
 | `bedroom` | [Redwood Bedroom](https://www.open3d.org/docs/latest/python_api/open3d.data.BedroomRGBDImages.html), RGB-D, estimated reference | [Open3D data release](https://github.com/isl-org/open3d_downloads/releases/tag/20220301-data), `bedroom01.zip` through `bedroom05.zip`. Use `image`, `depth` and `bedroom.log` |
@@ -108,6 +111,16 @@ Use the balanced `common.rmap` from the corresponding 64-anchor run. For Bedroom
 python scripts/limited.py "$route" "$source_dir" "$reference" "work/limited-$route" \
   --catalog "work/ret-$route-hard/common.rmap"
 ```
+
+### Reproduce a renderer memory check
+
+Use a trusted unpaced balanced map and its original input directory. This compares numerical outputs, including unknown regions, in a fresh process. Run the same script with the indicated version of Return Map installed in each environment.
+
+```sh
+python scripts/profile_render.py work/lounge-unpaced/balanced/map.rmap "$lounge"
+```
+
+Three camera positions each generate ten views. The first position loads one page and the others load the preceding two pages as well. The digest covers RGB, depth, uncertainty and the measured-pixel mask of each render. Timing covers rendering alone. Whole-process RSS includes opening the map and decoding the first observation for calibration. The earlier full-canvas renderer is in [c0fa3df](https://github.com/nazeeh111/Return-Map/commit/c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23).
 
 ## External sparse baseline
 

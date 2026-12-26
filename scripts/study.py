@@ -31,7 +31,16 @@ SOURCE_DIGEST = {
     LIVE: "052a613ffaf5a6246641d7d1ff8cee2d8cadc9ee72a28b9cf54eba3ae33b5f74",
     COLOR: "4b8dd4c64987f6da1e60000cdb2f705a9943402ab2e840244850aed3915e6598",
 }
-PREFIX = {"tum": 360, "karlsruhe": 186, "lounge": 1500, "kitti": 796, "bedroom": 1500}
+PREFIX = {
+    "xyz": 398,
+    "walk": 432,
+    "kitti05": 1380,
+    "tum": 360,
+    "karlsruhe": 186,
+    "lounge": 1500,
+    "kitti": 796,
+    "bedroom": 1500,
+}
 RECOVERY = {"lounge": (0, 5), "kitti": (5, 10), "bedroom": (0, 30)}
 SCRIPT_ONLY = {"stereo", "correction"}
 INITIAL = "balanced distinct compact paging prune sparse orb2"
@@ -281,7 +290,7 @@ def check_recovery(data, route, frames):
 def check_limited(data, route, frames):
     methods = data["methods"]
     order = ["balanced", "mutual", "guided"]
-    if route in ("karlsruhe", "kitti"):
+    if route in ("karlsruhe", "kitti", "kitti05"):
         order.reverse()
     require(data["order"] == order and set(methods) == set(order), "missing limited control")
     step = 30 if route == "bedroom" else 10

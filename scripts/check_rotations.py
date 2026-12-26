@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from align_returns import catalog
 from delayed import opportunities
+from identify_inputs import KITTI
 from score import normalize_rotation, pose_error, reference
 from study import ROOT, inventory
 
@@ -49,7 +50,7 @@ def check(root, route, path, *, partial=False):
     projected = {i: normalize_rotation(m) for i, m in raw.items()}
     if len(raw) != expected["frames"]:
         raise ValueError("reference length differs")
-    threshold = 3 if route == "kitti" else 0.25
+    threshold = 3 if route in KITTI else 0.25
     result = {
         "groups": 0,
         "comparisons": 0,
@@ -97,8 +98,8 @@ def check(root, route, path, *, partial=False):
                     observe(created[row["page"]], row["input"], row["local"])
         if kind in ("recovery", "limited", "retention"):
             queries = {row["input"] for row in rows if row["input"] >= stop}
-            previous = opportunities(created, cold, raw, queries, route == "kitti")
-            current = opportunities(created, cold, projected, queries, route == "kitti")
+            previous = opportunities(created, cold, raw, queries, route in KITTI)
+            current = opportunities(created, cold, projected, queries, route in KITTI)
             result["changed_opportunities"] += len(previous ^ current)
     if not result["groups"]:
         raise ValueError("no completed groups")
@@ -112,7 +113,7 @@ def check(root, route, path, *, partial=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", type=Path)
-    parser.add_argument("route", choices=("lounge", "bedroom", "kitti"))
+    parser.add_argument("route", choices=("lounge", "bedroom", *KITTI))
     parser.add_argument("reference", type=Path)
     parser.add_argument("--partial", action="store_true", help="include available groups only")
     args = parser.parse_args()

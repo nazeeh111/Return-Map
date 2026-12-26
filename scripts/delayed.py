@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from align_returns import catalog
+from identify_inputs import KITTI
 from retention import POLICIES
 from score import pose_error, reference
 
@@ -101,7 +102,7 @@ def report(directory, source, poses_file):
             raise ValueError("later queries differ")
         predictions[policy] = rows
     poses = reference(route, poses_file, timeline)
-    outdoor = route == "kitti"
+    outdoor = route in KITTI
     opportunity = opportunities(created, cold, poses, set(later), outdoor)
     return {
         "route": route,

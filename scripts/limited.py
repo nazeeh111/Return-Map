@@ -18,7 +18,7 @@ from unittest.mock import patch
 import cv2
 from align_returns import catalog, record_identity
 from delayed import counts, opportunities
-from identify_inputs import identify
+from identify_inputs import KITTI, identify
 from measure import provenance
 from retention import predict, prefix, score
 from score import reference, stats
@@ -61,7 +61,7 @@ def evaluate(rows, created, cold, ref, route, eligible):
         later_projected_verified=sum(r["projected"] for r in later),
     )
     if route != "karlsruhe":
-        summary["later"] = counts(later, created, cold, ref, eligible, route == "kitti")
+        summary["later"] = counts(later, created, cold, ref, eligible, route in KITTI)
     return summary
 
 
@@ -97,7 +97,7 @@ def run(args):
         appearance = db.scalar("SELECT sum(length(data)) FROM appearance")
     held = sorted(created[pid] + 5 for pid in cold if created[pid] + 5 < stop)
     later = list(range(stop, expected["frames"], step))
-    order = METHODS[::-1] if route in ("karlsruhe", "kitti") else METHODS
+    order = METHODS[::-1] if route in ("karlsruhe", *KITTI) else METHODS
     rows, peaks = {}, {}
     for method in order:
         print(f"Starting {method}", flush=True)
@@ -122,7 +122,7 @@ def run(args):
     eligible = (
         None
         if route == "karlsruhe"
-        else opportunities(created, cold, ref, set(later), route == "kitti")
+        else opportunities(created, cold, ref, set(later), route in KITTI)
     )
     outcomes = {}
     for name, queries in rows.items():

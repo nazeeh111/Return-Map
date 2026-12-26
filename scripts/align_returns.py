@@ -17,7 +17,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from identify_inputs import ROUTES, identify
+from identify_inputs import KITTI, ROUTES, TUM, identify
 from measure import provenance
 from score import pose_error, reference, stats
 
@@ -114,7 +114,7 @@ def evaluate(rows, created, cold, ref, route):
         row.update(
             translation_m=t,
             rotation_deg=a,
-            correct=t <= (3 if route == "kitti" else 0.25) and a <= 12,
+            correct=t <= (3 if route in KITTI else 0.25) and a <= 12,
         )
     return {
         "offered": len(rows),
@@ -177,7 +177,7 @@ def run(args):
         anchors = store.cfg.anchors
         plan = store.reservations
     rows, peaks = {}, {}
-    order = ["seed", "aligned"] if args.route in ("tum", "kitti") else ["aligned", "seed"]
+    order = ["seed", "aligned"] if args.route in (*TUM, *KITTI) else ["aligned", "seed"]
     for method in order:
         with ProcessPoolExecutor(
             max_workers=1, mp_context=multiprocessing.get_context("spawn")

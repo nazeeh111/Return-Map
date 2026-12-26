@@ -127,6 +127,52 @@ class Render:
         return result
 
 
+def _filter_bands(values, sigma, width, height, rows=48):
+    """Accumulate Gaussian footprints in strips with a full kernel halo.
+
+    Scratch holds at most one strip and its halo, even when a page covers
+    the whole camera. Each output pixel receives the same three bins once.
+    """
+    flat = values.reshape(-1, 6)
+    scale = sigma.ravel()
+    output = np.zeros((height, width, 6), np.float32)
+    scratch = None
+    applied = False
+    for low, high, spread in ((0, 1.6, 1.2), (1.6, 3.2, 2.35), (3.2, np.inf, 4.2)):
+        selected = np.flatnonzero((scale > low) & (scale <= high))
+        if not len(selected):
+            continue
+        radius = int(np.ceil(2 * spread))
+        side = 2 * radius + 1
+        if not applied:
+            # The first nonempty layer can go straight into the output.
+            output.reshape(-1, 6)[selected] = flat[selected]
+            cv2.GaussianBlur(
+                output, (side, side), spread, dst=output, borderType=cv2.BORDER_CONSTANT
+            )
+            output *= spread * spread
+            applied = True
+            continue
+        if scratch is None:
+            scratch = np.empty((min(height, rows + 18), width, 6), dtype=np.float32)
+        for start in range(0, height, rows):
+            end = min(height, start + rows)
+            top, bottom = max(0, start - radius), min(height, end + radius)
+            # The selected centre indices are sorted in row-major order.
+            first, last = selected.searchsorted((top * width, bottom * width))
+            if first == last:
+                continue
+            ids = selected[first:last]
+            layer = scratch[: bottom - top]
+            layer.fill(0)
+            layer.reshape(-1, 6)[ids - top * width] = flat[ids]
+            cv2.GaussianBlur(layer, (side, side), spread, dst=layer, borderType=cv2.BORDER_CONSTANT)
+            core = layer[start - top : end - top]
+            core *= spread * spread
+            output[start:end] += core
+    return output
+
+
 def render(camera, camera_pose, pages):
     """Render a stream of (page pose, splats) in finite Gaussian footprints.
 
@@ -160,26 +206,19 @@ def render(camera, camera_pose, pages):
         )
         values[loc, 5] = hits["alpha"] / 255.0
     values[:, :5] *= values[:, 5:]
-    accum = np.zeros((h, w, 6), np.float32)
-    for low, high, s in [(0, 1.6, 1.2), (1.6, 3.2, 2.35), (3.2, np.inf, 4.2)]:
-        select = (sigma > low) & (sigma <= high)
-        if not select.any():
-            continue
-        layer = np.zeros_like(values)
-        layer[select] = values[select]
-        k = 2 * int(np.ceil(2 * s)) + 1
-        filtered = cv2.GaussianBlur(
-            layer.reshape(h, w, 6), (k, k), s, borderType=cv2.BORDER_CONSTANT
-        )
-        filtered *= s * s
-        accum += filtered
-        del layer, filtered
+    del zbuf
+    accum = _filter_bands(values, sigma, w, h)
+    del values, sigma
     alpha = accum[:, :, 5]
     mask = alpha > 0.012
-    accum[:, :, :5] /= np.maximum(alpha[:, :, None], 0.012)
+    np.maximum(alpha, 0.012, out=alpha)
+    accum[:, :, :5] /= alpha[:, :, None]
     accum[~mask] = 0.0
+    colors = accum[:, :, :3]
+    np.rint(colors, out=colors)
+    np.clip(colors, 0, 255, out=colors)
     return Render(
-        np.rint(accum[:, :, :3]).clip(0, 255).astype(np.uint8),
+        colors.astype(np.uint8),
         accum[:, :, 3].copy(),
         mask,
         np.where(mask, accum[:, :, 4], 1.0).astype(np.float32),
