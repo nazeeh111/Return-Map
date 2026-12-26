@@ -16,15 +16,22 @@ def inverse(pose):
 
 
 def rigid(pose):
+    """Reject invalid inputs, then project only roundoff-sized drift back onto SO(3).
+
+    The fast inverse uses a transpose. Carrying a tiny stretch through repeated page-local
+    round trips would multiply it at each keyframe, eventually breaking a long journey.
+    """
     p = np.asarray(pose, dtype="<f8")
-    if (
-        p.shape != (4, 4)
-        or not np.isfinite(p).all()
-        or not np.allclose(p[3], [0, 0, 0, 1], atol=1e-8)
-        or not np.allclose(p[:3, :3].T @ p[:3, :3], np.eye(3), atol=1e-5)
-        or abs(np.linalg.det(p[:3, :3]) - 1) > 1e-5
-    ):
+    if p.shape != (4, 4) or not np.isfinite(p).all() or np.max(abs(p[3] - [0, 0, 0, 1])) > 1e-8:
         raise ValueError("expected a finite rigid 4x4 pose")
+    r = p[:3, :3]
+    defect = np.max(abs(r.T @ r - np.eye(3)))
+    if defect > 1e-5 or abs(np.linalg.det(r) - 1) > 1e-5:
+        raise ValueError("expected a finite rigid 4x4 pose")
+    if defect > 1e-13:
+        u, _, vt = np.linalg.svd(r)
+        p = p.copy()
+        p[:3, :3] = u @ vt
     return p
 
 

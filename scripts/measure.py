@@ -179,6 +179,22 @@ def main():
         latency_ms=args.latency_ms,
         anchors=args.anchors,
     )
+    if args.method == "orb2" and (
+        not (args.orb_dir / "orb_stream").is_file() or not (args.orb_dir / "ORBvoc.txt").is_file()
+    ):
+        parser.error("build the optional ORB-SLAM2 adapter and extract the vocabulary")
+    root = Path(__file__).resolve().parents[1]
+    revision = None
+    if (root / ".git").exists():
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
+        if subprocess.run(
+            ["git", "diff", "--quiet", "HEAD", "--", "src/returnmap", "scripts"],
+            cwd=root,
+            check=False,
+        ).returncode:
+            revision += "+modified"
     args.output.mkdir(parents=True, exist_ok=False)
     meta = {
         "load_start": os.getloadavg(),
@@ -197,6 +213,7 @@ def main():
         "renderer": "CPU",
         "vram_peak_bytes": None,
         "source_digest": fingerprint(),
+        "revision": revision,
     }
     start = time.perf_counter()
     with (args.output / "trace.jsonl").open("x") as log:

@@ -183,7 +183,12 @@ def track(previous, current, cfg):
     """Sparse optical flow with a forward/backward check and robust metric PnP."""
     if previous.camera != current.camera or len(previous.features) < cfg.min_inliers:
         return None
-    uv = previous.uv
+    uv, xyz = previous.uv, previous.features["xyz"]
+    # Span the detector's pyramid for odometry. Keep all extracted features for recognition.
+    count = max(384, cfg.min_inliers)
+    if len(uv) > count:
+        subset = np.linspace(0, len(uv) - 1, count, dtype=int)
+        uv, xyz = uv[subset], xyz[subset]
     opts = {
         "winSize": (21, 21),
         "maxLevel": 3,
@@ -201,7 +206,7 @@ def track(previous, current, cfg):
         & (err.ravel() < 32)
         & (np.linalg.norm(back - uv, axis=1) < 1.5)
     )
-    estimate = solve(previous.features["xyz"][keep], nxt[keep], current.camera, cfg.min_inliers)
+    estimate = solve(xyz[keep], nxt[keep], current.camera, cfg.min_inliers)
     if estimate and angle(estimate.pose) < 0.8:
         return estimate
     return None

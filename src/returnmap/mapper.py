@@ -126,20 +126,30 @@ class Mapper:
             camera, rigid(pose), ((self.store.pose(k), v[1]) for k, v in self.cache.items())
         )
 
-    def _departed(self, page, fixed, target, relative, stereo):
-        """A short cache alone cannot turn a continuous forward pass into a loop."""
+    def _departed(self, page, fixed, target, world, relative, obs):
+        """Check the purported return against both odometry and the independent loop fit."""
         to_target = inverse(self.store.pose(target))
-        distance = np.linalg.norm(relative[:3, 3])
-        yaw = angle(relative)
+        prediction = to_target @ world
+        ranges = obs.probe["z"]
+        depth = float(np.median(ranges[ranges > 0])) if np.any(ranges > 0) else 0.0
+        margin = float(np.clip(0.16 * depth, 0.35, 3.0))
+        distance = max(np.linalg.norm(relative[:3, 3]) * 1.25, np.linalg.norm(prediction[:3, 3]))
+        rotation = max(angle(relative), angle(prediction))
+        travelled = 0.0
+        away = False
+        previous = world[:3, 3]
         while page != fixed:
-            prior = to_target @ self.store.pose(page)
-            if (
-                np.linalg.norm(prior[:3, 3]) > distance * 1.25 + (3.0 if stereo else 0.35)
-                or angle(prior) > yaw + 0.35
-            ):
-                return True
+            node = self.store.pose(page)
+            prior = to_target @ node
+            travelled += np.linalg.norm(node[:3, 3] - previous)
+            previous = node[:3, 3]
+            away |= bool(
+                np.linalg.norm(prior[:3, 3]) > distance + margin or angle(prior) > rotation + 0.35
+            )
             page = self.store.parent(page)
-        return False
+        travelled += np.linalg.norm(self.store.pose(fixed)[:3, 3] - previous)
+        mismatch = np.linalg.norm(prediction[:3, 3] - relative[:3, 3])
+        return away and mismatch <= margin + 0.08 * travelled
 
     def _estimate(self, obs, frame_id, pressure):
         cfg = self.cfg
@@ -212,7 +222,8 @@ class Mapper:
             return page, world, est, info
         delta = corrected @ inverse(world)
         fixed = self.store.common_ancestor(page, target)
-        if not self._departed(page, fixed, target, loop.pose, bool(obs.camera.baseline)):
+        if not self._departed(page, fixed, target, world, loop.pose, obs):
+            info["candidate_rejected"] = "departure_not_verified"
             return page, world, est, info
         count = self.store.correct(page, delta @ base, fixed=fixed, reason="verified_loop")
         info.update(
@@ -386,6 +397,8 @@ class Mapper:
                     pressure,
                     evaluate or (render_returns and info["candidate"] is not None),
                 )
+                if local is not None:
+                    local = rigid(local)
                 confidence = (
                     0.0
                     if est is None
@@ -415,7 +428,7 @@ class Mapper:
                         float(frame.time),
                         digest,
                         page,
-                        None if local is None else rigid(local).tobytes(),
+                        None if local is None else local.tobytes(),
                         pack(info),
                     ),
                 )

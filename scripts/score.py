@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -150,6 +151,15 @@ def evaluate(directory, route, poses):
         "on_time_pose_fraction": sum(r["latency_ms"] <= limit for r in tracked) / n,
         "per_offer_misses": 1 - sum(r["latency_ms"] <= limit for r in active) / n,
     }
+    if route != "karlsruhe":
+        motion = []
+        for a, b in pairwise(valid):
+            if b["input"] - a["input"] == meta["stride"]:
+                estimated = inverse(np.asarray(a["pose"])) @ np.asarray(b["pose"])
+                actual = inverse(ref[a["input"]]) @ ref[b["input"]]
+                motion.append(pose_error(estimated, actual))
+        metrics["step_translation_m"] = stats(t for t, _ in motion)
+        metrics["step_rotation_deg"] = stats(a for _, a in motion)
     if meta["method"] == "orb2":
         # External system does not expose comparable dense, paging or correction telemetry.
         return dict(meta, route=route, metrics=metrics)

@@ -119,3 +119,45 @@ def test_incomplete_or_mismatched_route_cannot_count(monkeypatch):
     meta["identity"]["input_sha256"] = "different"
     with pytest.raises(ValueError, match="pinned"):
         full_route(meta, rows, pin)
+
+
+def test_roundoff_does_not_accumulate_across_page_local_round_trips():
+    from returnmap.geometry import inverse, rigid
+
+    world = np.eye(4)
+    world[0, 0] += 1e-12
+    step = np.eye(4)
+    step[:3, :3] = cv2.Rodrigues(np.array([0.004, 0.002, -0.001]))[0]
+    step[:3, 3] = [0.1, 0.01, 0.4]
+    for _ in range(128):
+        base = rigid(world)
+        local = np.eye(4)
+        for _ in range(5):
+            world = base @ local @ step
+            local = rigid(inverse(base) @ world)
+    np.testing.assert_allclose(world, np.linalg.matrix_power(step, 640), atol=1e-7)
+    stretched = np.eye(4)
+    stretched[0, 0] = 1.01
+    with pytest.raises(ValueError):
+        rigid(stretched)
+
+
+def test_departure_requires_moving_away_then_returning(tmp_path):
+    cfg = DEMO_CONFIG
+    obs = observe(station(stereo=True), cfg)
+    a = choose_anchors(obs, cfg)
+    fine, coarse = build(obs, cfg)
+    with Mapper(tmp_path / "exit.rmap", cfg) as mapper:
+        with mapper.store.write():
+            for i in range(1, 7):
+                position = np.eye(4)
+                position[0, 3] = (i - 1) * 0.9
+                mapper.store.new_page(i, position, obs, a, fine, coarse, parent=i - 1 or None)
+        # A sign repeats while the camera is still moving away from page one.
+        prediction = np.eye(4)
+        prediction[0, 3] = 4.9
+        lookalike = np.eye(4)
+        lookalike[0, 3] = -0.8
+        assert not mapper._departed(6, 1, 1, prediction, lookalike, obs)
+        prediction[0, 3] = 0.07
+        assert mapper._departed(6, 1, 1, prediction, np.eye(4), obs)
