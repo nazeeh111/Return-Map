@@ -106,6 +106,7 @@ class Render:
     depth: np.ndarray
     measured: np.ndarray
     uncertainty: np.ndarray
+    supplemental: np.ndarray | None = None
 
     def compare(self, obs):
         truth = obs.depth > 0
@@ -179,7 +180,12 @@ def render(camera, camera_pose, pages):
     Keep the nearest surface per pixel. Bin projected sigma before Gaussian filtering.
     Uncovered pixels carry an explicit mask and zero range.
     """
-    w, h = camera.width, camera.height
+    return _render_rows(camera, camera_pose, pages, 0, camera.height)
+
+
+def _render_rows(camera, camera_pose, pages, top, bottom):
+    """Project against the original camera, then crop in integer pixel coordinates."""
+    w, h = camera.width, bottom - top
     size = w * h
     zbuf = np.full(size, np.inf, np.float32)
     sigma = np.zeros(size, np.float32)
@@ -192,6 +198,9 @@ def render(camera, camera_pose, pages):
         uv, valid = project(camera, xyz)
         idx = np.flatnonzero(valid)
         x, y = np.rint(uv[idx]).astype(int).T
+        if top or bottom != camera.height:
+            keep = (y >= top) & (y < bottom)
+            x, y, idx = x[keep], y[keep] - top, idx[keep]
         pixels = y * w + x
         z = xyz[idx, 2].astype(np.float32)
         np.minimum.at(zbuf, pixels, z)
@@ -223,3 +232,49 @@ def render(camera, camera_pose, pages):
         mask,
         np.where(mask, accum[:, :, 4], 1.0).astype(np.float32),
     )
+
+
+def extend(camera, pose, image, world, points):
+    """Fill gaps using one adjacent page without touching existing support.
+
+    Validate against the matched page alone. Stage colors and ranges in
+    blank cells until the whole-page depth check passes. The measured
+    mask stays unchanged until a candidate has been verified.
+    """
+    if image.supplemental is None:
+        image.supplemental = np.zeros_like(image.measured)
+    base_size = np.count_nonzero(image.measured) - np.count_nonzero(image.supplemental)
+    common = consistent = 0
+    step = min(80, max(8, camera.height // 3))
+    for start in range(0, camera.height, step):
+        end = min(camera.height, start + step)
+        region = slice(start, end)
+        # The widest Gaussian has radius nine. Include its entire halo.
+        top, bottom = max(0, start - 9), min(camera.height, end + 9)
+        part = _render_rows(camera, pose, ((world, points),), top, bottom)
+        core = slice(start - top, end - top)
+        overlap = image.measured[region] & ~image.supplemental[region] & part.measured[core]
+        ref = image.depth[region][overlap]
+        error = np.abs(ref - part.depth[core][overlap])
+        common += len(ref)
+        consistent += int(
+            np.count_nonzero(error < 0.06 + ref * (0.16 if camera.baseline else 0.06))
+        )
+        fill = ~image.measured[region] & part.measured[core]
+        image.depth[region][fill] = part.depth[core][fill]
+        image.rgb[region][fill] = part.rgb[core][fill]
+        image.uncertainty[region][fill] = np.maximum(0.5, part.uncertainty[core][fill])
+        del part
+    overlap = common / max(1, base_size)
+    agreement = consistent / max(1, common)
+    added = ~image.measured & (image.depth > 0)
+    pixels = 0
+    if common >= 32 and overlap >= 0.15 and agreement >= 0.70:
+        image.measured[added] = True
+        image.supplemental[added] = True
+        pixels = int(np.count_nonzero(added))
+    else:
+        image.depth[added] = 0
+        image.uncertainty[added] = 1
+        image.rgb[added] = 0
+    return {"overlap": overlap, "agreement": agreement, "pixels": pixels}

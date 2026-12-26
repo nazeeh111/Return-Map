@@ -116,6 +116,11 @@ def parser():
                 help="new RGBA PNG of the verified page. Unsupported pixels stay transparent",
             )
             sp.add_argument(
+                "--context",
+                action="store_true",
+                help="fill gaps from adjacent pages with compatible depth, using alpha 160",
+            )
+            sp.add_argument(
                 "--guided",
                 action=argparse.BooleanOptionalAction,
                 default=None,
@@ -193,6 +198,8 @@ def run(args):
             pixel_limit = store.cfg.input_pixels
         if args.start < 0 or args.limit < 1:
             raise ValueError("invalid query range")
+        if args.context and not args.render:
+            raise ValueError("--context requires --render")
         if args.render and args.render.suffix.lower() != ".png":
             raise ValueError("query renders use .png")
         last = None
@@ -200,10 +207,14 @@ def run(args):
         for i, item in enumerate(items, args.start):
             frame = item.decode(pixel_limit)
             if args.render:
-                last, image = locate_and_render(path, frame, refine=args.refine, guided=args.guided)
+                last, image = locate_and_render(
+                    path, frame, refine=args.refine, guided=args.guided, context=args.context
+                )
                 if image is not None:
                     bgra = cv2.cvtColor(image.rgb, cv2.COLOR_RGB2BGRA)
                     bgra[~image.measured, 3] = 0
+                    if image.supplemental is not None:
+                        bgra[image.supplemental, 3] = 160
                     ok, encoded = cv2.imencode(".png", bgra)
                     if not ok:
                         raise OSError("PNG encoding failed")

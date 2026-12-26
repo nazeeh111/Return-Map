@@ -27,7 +27,7 @@ PINNED = {
     "src/returnmap/viewer/PublicSans-Regular.woff2": "f3931c3c3ec5301043634ac8f39bcfa7b30d29181864f2fd0c3e6796feacc471",
     "src/returnmap/viewer/PublicSans-SemiBold.woff2": "f99ffc265cc790e0f058a9f430a465c88996008327abb0f8561cb713add40d73",
     "src/returnmap/viewer/OFL.txt": "157a9e77f7580246e97c769490e2e977ae94399f9d30f4556015c41fe8c28bac",
-    "src/returnmap/appearance.py": "e459fc29a2fd2d2c477ad338ef847eb48df020b5317868fa190da91e1b26b8c9",
+    "src/returnmap/appearance.py": "504e475482ebd1adccefc3621bb13b2c524bd06e6c43d964a72bd62f37c2b7bc",
     "src/returnmap/viewer/raster.js": "90bc063a68575a0dbe91555e94b306db4668dca49a94d1d1fae31d9eea426c9b",
 }
 TOP = {".gitattributes", ".gitignore", "LICENSE", "NOTICE.md", "README.md", "pyproject.toml"}

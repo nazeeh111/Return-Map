@@ -6,7 +6,7 @@ import base64
 import math
 import sqlite3
 from collections import OrderedDict
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from time import perf_counter
 
 import numpy as np
@@ -158,7 +158,26 @@ def refine_verified(store, obs, page, seed, data):
     }
 
 
-def _query(path, frame, refine, guided, render):
+def _adjacent(store, page, local):
+    """Consecutive IDs count only when connected by a direct parent edge."""
+    if store.cfg.pages < 2:
+        return []
+    neighbors = []
+    if store.parent(page) == page - 1:
+        neighbors.append(page - 1)
+    if store.scalar("SELECT parent FROM poses WHERE id=?", (page + 1,)) == page:
+        neighbors.append(page + 1)
+    to_page = inverse(store.pose(page))
+    candidates = []
+    for neighbor in neighbors:
+        relative = to_page @ store.pose(neighbor)
+        delta = inverse(local) @ relative
+        distance = np.linalg.norm(delta[:3, 3]) + 3 * angle(delta)
+        candidates.append((distance, neighbor, relative))
+    return sorted(candidates)[: store.cfg.pages - 1]
+
+
+def _query(path, frame, refine, guided, render, context=False):
     with Store(path, readonly=True) as store:
         obs = observe(frame, store.cfg)
         if guided is None:
@@ -192,19 +211,43 @@ def _query(path, frame, refine, guided, render):
             "overlap": est.overlap,
         }
 
-    # Release the read transaction before rasterizing. No fusion on the query image.
-    image = None
-    if render:
+        if not render:
+            return result, None
+
+        # Do not block a writer while projecting. A later payload is usable
+        # only if the same connection still sees the original database version.
+        neighbors = _adjacent(store, page, local) if context and len(data) else []
+        revision = store.scalar("PRAGMA data_version") if neighbors else None
+        store.db.rollback()
         start = perf_counter()
         image = appearance.render(obs.camera, local, ((np.eye(4), data),))
         result.update(
             camera=asdict(obs.camera),
             page_level=level if len(data) else None,
             appearance_bytes=data.nbytes,
-            fidelity=image.compare(obs),
-            render_ms=elapsed(start),
         )
-    return result, image
+        del data
+        if context:
+            result["primary_fidelity"] = image.compare(obs)
+            result["context"] = []
+            result["context_interrupted"] = False
+            image.supplemental = np.zeros_like(image.measured)
+            for _, pid, relative in neighbors:
+                with store._snapshot():
+                    if store.scalar("PRAGMA data_version") != revision:
+                        result["context_interrupted"] = True
+                        break
+                    extra = store.level(pid)
+                if len(extra):
+                    info = appearance.extend(obs.camera, local, image, relative, extra)
+                    result["context"].append(dict(info, page=pid, appearance_bytes=extra.nbytes))
+                del extra
+            result["context_pixels"] = int(np.count_nonzero(image.supplemental))
+            result["supplemental_fidelity"] = replace(image, measured=image.supplemental).compare(
+                obs
+            )
+        result.update(fidelity=image.compare(obs), render_ms=elapsed(start))
+        return result, image
 
 
 def locate(path, frame, *, refine=None, guided=None):
@@ -212,13 +255,14 @@ def locate(path, frame, *, refine=None, guided=None):
     return _query(path, frame, refine, guided, False)[0]
 
 
-def locate_and_render(path, frame, *, refine=None, guided=None):
-    """Return a read-only receipt and one page's Render, or (refusal, None).
+def locate_and_render(path, frame, *, refine=None, guided=None, context=False):
+    """Return a read-only receipt and a Render, or (refusal, None).
 
     The render is at working resolution. Use image.measured to distinguish unsupported
-    pixels. The map is unchanged and unverified candidates never load appearance.
+    pixels. With context=True, image.supplemental marks gaps filled by
+    adjacent measured pages. Neither mode loads appearance on a refusal.
     """
-    return _query(path, frame, refine, guided, True)
+    return _query(path, frame, refine, guided, True, context)
 
 
 class Mapper:

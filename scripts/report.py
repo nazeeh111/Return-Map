@@ -23,6 +23,7 @@ ROUTES = {
 }
 NAMES = {
     "background": "Background flow",
+    "stereo-flow": "Stereo flow",
     "orb2": "ORB-SLAM2",
     "spz": "SPZ codec",
     "paging": "Response ranking",
@@ -105,6 +106,9 @@ def journey(name, runs):
     motion = name.endswith("-background") or name == "walk-paced"
     if motion:
         note = "Background flow"
+    stereo = name.endswith(("-stereo", "-stereo-paced"))
+    if stereo:
+        note = "Stereo motion"
     if hz == 10:
         note = "Stress test"
     title = f"{rate} · {note}"
@@ -114,6 +118,8 @@ def journey(name, runs):
     body = f"<p>{summary}</p>" + legend("Pose", "Lost", "Dropped")
     if motion:
         body += "<p>Walking RPY informed the RGB-D repair. This is a diagnostic comparison. On a motion warning, the tracker reports an uncertain pose and freezes geometry. Check pose error alongside continuity.</p>"
+    if stereo:
+        body += "<p>Karlsruhe informed the choice of sparse disparity refinement and robust temporal fitting. These are diagnostic reruns on previously examined drives. The dense disparity computation is unchanged.</p>"
     primary = []
     cold = []
     quality = []

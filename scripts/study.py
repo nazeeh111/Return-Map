@@ -21,6 +21,7 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+STEREO_FLOW = "03c2a5e31a8db6d865488beb78e6afca88d155f7"
 INTERRUPTION = "b96f4818fc69327879316a8a81e2d8da68331e03"
 MOTION_SCORE = "f84b8f873c755553ef64816431959eceb3ff0cfc"
 MOTION = "40ddbef5b0deb7ebff3dcc2a50f1d7dc380bcdba"
@@ -28,6 +29,7 @@ LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
 # ordered module digest as well as the commit to reject mixed measurements.
 SOURCE_DIGEST = {
+    STEREO_FLOW: "7f4f7b3c473794aa5d7372ccd98dad77c8d3bbc02560432be85488449dba6abe",
     MOTION: "6089d225f37d5524561026a43052dd87fe572b646b694ddc2acb1638f7b3e303",
     EXTRA: "f9931a84f4974af4233ba7675fc7b03d76c70b0793fa547016c7a82d7290c39c",
     LIMITED: "f7edf440bb0ac257705dc544e1ccb85d8756e66380dd52894fed435eb5c20cbd",
@@ -120,6 +122,12 @@ def inventory():
     for route in ("walk", "tum", "xyz", "lounge"):
         group(route + "-background", "journey", route, MOTION, 0, "balanced background")
     group("limited-walk-repair", "limited", "walk", MOTION_SCORE)
+    for route in ("karlsruhe", "kitti", "kitti05"):
+        group(route + "-stereo", "journey", route, STEREO_FLOW, 0, "balanced stereo-flow")
+        if route != "karlsruhe":
+            group(
+                route + "-stereo-paced", "journey", route, STEREO_FLOW, 0.2, "balanced stereo-flow"
+            )
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -189,6 +197,7 @@ def check_config(cfg, method, version, memory=96):
         "spz": "balanced",
         "filtered": "balanced",
         "background": "balanced",
+        "stereo-flow": "balanced",
     }.get(method, method)
     target = {
         "policy": policy,
@@ -210,9 +219,11 @@ def check_config(cfg, method, version, memory=96):
         "far": 70,
         "latency_ms": 100,
     }
-    if version == MOTION:
+    if version == STEREO_FLOW:
+        target["stereo_flow"] = method == "stereo-flow"
+    if version in (MOTION, STEREO_FLOW):
         target["background_flow"] = method == "background"
-    if version in (COLOR, EXTRA, MOTION):
+    if version in (COLOR, EXTRA, MOTION, STEREO_FLOW):
         target["filter_color"] = method == "filtered"
     require(cfg == target, "wrong method or configuration")
 
@@ -527,7 +538,7 @@ def check_journey(runs, expected, version, hz, methods):
                 "missing feeder measurement",
             )
             continue
-        if version == MOTION:
+        if version in (MOTION, STEREO_FLOW):
             counts(m, "motion_warnings")
             require(
                 m["motion_warnings"] <= (m["tracked"] if cfg["background_flow"] else 0),
