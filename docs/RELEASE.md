@@ -1,6 +1,6 @@
 # Rebuild and verify a release
 
-Use a clean Git checkout of the revision in `replay-checks.json`. The publisher uses the packaging backend declared in `pyproject.toml`. Install Python 3.10 or newer, a compatible NumPy and OpenCV, pytest, a Python build frontend and Node 22 or newer for the JavaScript tests. The optional external comparisons are described in [the benchmark guide](BENCHMARKS.md).
+Use a clean Git checkout of the revision in `replay-checks.json`. The publisher uses the [uv build backend](https://docs.astral.sh/uv/concepts/build-backend/) declared in `pyproject.toml`. Install Python 3.10 or newer, a compatible NumPy and OpenCV, pytest, a Python build frontend and Node 22 or newer for the JavaScript tests. The optional external comparisons are described in [the benchmark guide](BENCHMARKS.md).
 
 ## Check a downloaded release
 
@@ -21,8 +21,8 @@ Compare the tag and recorded commit with the public repository. Checksums identi
 Use fresh work and output directories. A build must use the committed results for its revision. The verifier checks both archives byte-for-byte against the reviewed project files. It also checks the embedded viewer, the station map, the reported challenge outcomes, the paired image package and the HTML report against its aggregate data.
 
 ```sh
-python -m pip install build pytest
-python -m build
+python -m pip install uv==0.11.20 pytest
+uv build --offline --no-python-downloads
 python -m pip install dist/*.whl
 python scripts/audit.py dist/*.whl dist/*.tar.gz
 python -m pytest
@@ -34,7 +34,7 @@ node tests/report.cjs work/assets/results.html
 python scripts/release.py verify work/assets
 ```
 
-The archive audit checks the CLI entry point, dependency and license declarations, package name, version, wheel tag, source description and every entry in the wheel's `RECORD`. It expects Hatchling metadata version 2.4 or 2.5. The publisher used Hatchling 1.33.0. The station verifier checks acquisition times, calibration and a SHA-256 digest over all decoded observation fingerprints for each sensor. It compares every RGB-D pair with the corresponding receipt in the exported map. The example pins come from the seed-21 generator using NumPy 2.5.2 and OpenCV 4.12.0 on little-endian arm64. A different drawing implementation can produce different pixels. Verify the downloaded pairs before regenerating them.
+The archive audit checks the CLI entry point, dependency and license declarations, package name, version, wheel tag, source description and every entry in the wheel's `RECORD`. It expects uv 0.11 metadata version 2.4 or 2.5. The publisher used uv 0.11.20, which includes its own backend and can build the archives offline. Installing the wheel still requires NumPy and OpenCV. The station verifier checks acquisition times, calibration and a SHA-256 digest over all decoded observation fingerprints for each sensor. It compares every RGB-D pair with the corresponding receipt in the exported map. The example pins come from the seed-21 generator using NumPy 2.5.2 and OpenCV 4.12.0 on little-endian arm64. A different drawing implementation can produce different pixels. Verify the downloaded pairs before regenerating them.
 
 The optional SPZ integration test is skipped unless you add `--spz-lib PATH` and explicitly name the `tests` directory. The JavaScript tests check the software rasterizer and control behavior with a canvas sink. They do not test a browser's layout. The procedural demo must pass for both registered depth and stereo, including the decoy and a cold restart. The test that kills a writer uses a disposable database.
 

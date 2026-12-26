@@ -131,7 +131,20 @@ def checkout():
 def members(path):
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as z:
+            directories = set()
             for info in z.infolist():
+                if info.is_dir():
+                    name = info.filename
+                    require(
+                        name not in directories
+                        and name
+                        in {"returnmap/", "returnmap/viewer/", PREFIX, PREFIX + "licenses/"}
+                        and stat.S_ISDIR(info.external_attr >> 16)
+                        and info.file_size == 0,
+                        f"unexpected wheel directory {name}",
+                    )
+                    directories.add(name)
+                    continue
                 require(
                     not stat.S_ISLNK(info.external_attr >> 16) and info.file_size < 5_000_000,
                     f"unsafe wheel member {info.filename}",
@@ -139,13 +152,24 @@ def members(path):
                 yield info.filename, z.read(info)
     elif path.name.endswith(".tar.gz"):
         with tarfile.open(path, "r:gz") as tar:
+            directories = set()
+            files = set()
             for info in tar:
                 name = validate_name(info.name)
+                if info.isdir():
+                    require(
+                        name not in directories and name.parts[0] == STEM and info.size == 0,
+                        f"unsafe directory {name}",
+                    )
+                    directories.add(name)
+                    continue
+                files.update(name.parents)
                 require(
                     info.isfile() and info.size < 5_000_000 and name.parts[0] == path.name[:-7],
                     f"unsafe sdist member {info.name}",
                 )
                 yield "/".join(name.parts[1:]), tar.extractfile(info).read()
+            require(directories <= files, "unexpected empty sdist directory")
     else:
         raise ValueError(f"not a source or wheel archive: {path}")
 
@@ -168,9 +192,9 @@ def check_metadata(raw, readme):
         "Description-Content-Type": ["text/markdown"],
         "Provides-Extra": ["test"],
         "Requires-Dist": [
-            "numpy<3,>=1.26",
-            "opencv-python-headless<5,>=4.10",
-            "pytest<10,>=8; extra == 'test'",
+            "numpy>=1.26,<3",
+            "opencv-python-headless>=4.10,<5",
+            "pytest>=8,<10 ; extra == 'test'",
         ],
     }
     require(meta.get_all("Metadata-Version") in (["2.4"], ["2.5"]), "unsupported metadata version")
@@ -194,11 +218,11 @@ def check_wheel(metadata, entries):
         and wheel.get_all("Root-Is-Purelib") == ["true"]
         and wheel.get_all("Tag") == ["py3-none-any"]
         and len(wheel.get_all("Generator")) == 1
-        and re.fullmatch(r"hatchling [\d.]+", wheel["Generator"]),
+        and re.fullmatch(r"uv 0\.11\.\d+", wheel["Generator"]),
         "unexpected wheel type",
     )
     require(
-        metadata["entry_points.txt"].decode().splitlines()
+        metadata["entry_points.txt"].decode().rstrip("\n").splitlines()
         == ["[console_scripts]", "return-map = returnmap.cli:main"],
         "unrecognized entry point",
     )

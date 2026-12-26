@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling>=1.26"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.11.20,<0.12"]
+build-backend = "uv_build"
 
 [project]
 name = "return-map"
@@ -22,11 +22,9 @@ return-map = "returnmap.cli:main"
 [project.urls]
 Repository = "https://github.com/nazeeh111/Return-Map"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/returnmap"]
-
-[tool.hatch.build.targets.sdist]
-include = ["/.gitattributes", "/.gitignore", "/src", "/tests", "/examples", "/docs", "/scripts", "/README.md", "/LICENSE", "/NOTICE.md", "/pyproject.toml"]
+[tool.uv.build-backend]
+module-name = "returnmap"
+source-include = [".gitattributes", ".gitignore", "tests/**", "examples/**", "docs/**", "scripts/**"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

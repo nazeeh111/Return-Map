@@ -55,10 +55,10 @@ License-Expression: MIT
 License-File: LICENSE
 License-File: NOTICE.md
 Requires-Python: >=3.10
-Requires-Dist: numpy<3,>=1.26
-Requires-Dist: opencv-python-headless<5,>=4.10
+Requires-Dist: numpy>=1.26,<3
+Requires-Dist: opencv-python-headless>=4.10,<5
 Provides-Extra: test
-Requires-Dist: pytest<10,>=8; extra == 'test'
+Requires-Dist: pytest>=8,<10 ; extra == 'test'
 Description-Content-Type: text/markdown
 
 Readme
@@ -70,8 +70,7 @@ def wheel_fixture():
         "returnmap/__init__.py": b"",
         audit.PREFIX + "METADATA": METADATA,
         audit.PREFIX + "WHEEL": (
-            b"Wheel-Version: 1.0\nGenerator: hatchling 1.33.0\nRoot-Is-Purelib: true\n"
-            b"Tag: py3-none-any\n"
+            b"Wheel-Version: 1.0\nGenerator: uv 0.11.20\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
         ),
         audit.PREFIX + "entry_points.txt": b"[console_scripts]\nreturn-map = returnmap.cli:main\n",
     }
@@ -160,3 +159,10 @@ def test_packaged_station_rejects_swapped_images_and_timestamp(tmp_path, monkeyp
     manifest.write_text("\n".join(rows))
     with pytest.raises(ValueError, match="timestamp"):
         check_recording(archive, "rgbd")
+
+
+def test_extra_directory_rejected(tmp_path):
+    members = wheel_fixture()
+    members["foreign/"] = b""
+    with pytest.raises(ValueError, match="directory"):
+        verify_wheel(tmp_path, members)
