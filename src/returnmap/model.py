@@ -29,7 +29,7 @@ def _splat_layout(precision):
 
 SPLAT = _splat_layout("<f4")
 COMPACT_SPLAT = _splat_layout("<f2")
-POLICIES = ("balanced", "distinct", "paging", "prune", "compact", "sparse", "refined")
+POLICIES = ("balanced", "distinct", "paging", "prune", "compact", "sparse", "refined", "guided")
 
 
 @dataclass(frozen=True)

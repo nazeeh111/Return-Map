@@ -86,6 +86,12 @@ def parser():
             sp.add_argument("source", type=Path)
             sp.add_argument("--limit", type=int, default=30)
             sp.add_argument(
+                "--guided",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="try a second geometric search when the first has no verified place",
+            )
+            sp.add_argument(
                 "--refine",
                 action=argparse.BooleanOptionalAction,
                 default=None,
@@ -151,7 +157,7 @@ def run(args):
             pixel_limit = store.cfg.input_pixels
         last = None
         for i, frame in enumerate(islice(frames(args.source, pixel_limit), args.limit)):
-            last = dict(locate(path, frame, refine=args.refine), input=i)
+            last = dict(locate(path, frame, refine=args.refine, guided=args.guided), input=i)
             if last["pose"] is not None:
                 break
         if last is None:

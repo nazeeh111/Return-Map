@@ -112,3 +112,29 @@ def test_delayed_return_needs_departure_compatible_orientation_and_cold_credit(s
     assert report["correct_pose"] == 2
     assert report["cold_recoveries_on_opportunities"] == 1
     assert report["wrong_pose"] == 1
+
+
+def test_recovery_wrong_and_warm_matches_get_no_fidelity_credit(scoring):
+    from recovery import describe
+
+    ref = {i: np.eye(4) for i in range(7)}
+    ref[6][0, 3] = 3
+    rows = []
+    for i, page in [(2, 1), (3, None), (4, 2), (6, 1)]:
+        rows.append(
+            {
+                "input": i,
+                "page": page,
+                "local": np.eye(4),
+                "guided": True,
+                "similarity": 0.9,
+                "retrieval_ms": 3,
+                "through_render_ms": 7,
+                "fidelity": {"coverage": 0.6, "psnr_db": 24, "depth_rmse_m": 0.05},
+            }
+        )
+    report = describe(rows, {1: 0, 2: 1}, {1}, ref, False, {2, 3, 4}, 8000)
+    assert report["cold_recoveries_on_opportunities"] == 1
+    assert report["wrong_pose"] == report["distant_verified"] == 1
+    assert report["correct_pose"] == 2 and report["correct_cold"] == 1
+    assert report["coverage_per_query"] == 0.15 and report["psnr_db"]["n"] == 1

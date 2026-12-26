@@ -60,6 +60,7 @@ def counts(rows, created, cold, poses, eligible, outdoor):
             incorrect += 1
         else:
             correct += 1
+            row["correct_cold"] = p in cold
             if i in eligible and p in cold:
                 hits.add(i)
     return {

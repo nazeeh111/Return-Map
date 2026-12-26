@@ -87,7 +87,7 @@
   <p>Memory colors the selected page mint, other resident pages blue, and pages on disk grey. RAM only hides disk pages. Both show the pages available by the selected frame with their final corrected geometry. Snapshots of more than 32 resident pages omit this overlay.</p>
   <p>Coverage counts observations per Gaussian. Uncertainty uses support and contradictory depths. The frame score also uses inlier count and reprojection error. None of these scores is a calibrated probability.</p>
   <p>Blank space has no displayed sample. Occlusions and preview subsampling can also make gaps. The small mask shows sampled valid input depth. Its percentage uses all working pixels.</p>
-  <p>For an unverified match, the proposed page is evidence only. Its inliers and disagreement never create a camera pose. A high inlier count can coexist with contradictory measured depths.</p>
+  <p>For an unverified match, the proposed page is evidence only. Its inliers and disagreement never create a camera pose. A high inlier count can coexist with contradictory measured depths. Nearer depth may hide an old surface. Missing surface means that the new range extends past the old one.</p>
   <p>On long trips the strip summarizes all processed frames. A split mark means both loss and return in a single column. The scrubber selects the nearest retained receipt. Returns, loss transitions and evictions take priority. Arrow keys step through selectable events. Export CSV for the full path.</p>
   <p>Times in the inspector cover work through map updates, before the final database commit. The replay report includes decoding, waiting and commit time. Reload a served view to see new commits.</p>
   <p id="budget"></p>

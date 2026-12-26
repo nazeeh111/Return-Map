@@ -68,6 +68,19 @@ To count later observations after a spatial departure, use the existing predicti
 python scripts/delayed.py work/lounge-anchors "$source_dir" "$reference" --output work/lounge-delayed.json
 ```
 
+### Additional checks
+
+The guided-recovery study compares later predictions on the **same map**. Use the 240-slot maps, or omit `--catalog` to build the balanced prefix from the recording. Use a fresh directory per route. The KITTI diagnostic reprojects stereo SIFT tracks for the original two accepted later poses and adjacent controls.
+
+```sh
+python scripts/recovery.py lounge "$source_dir" "$reference" work/lounge-recovery --catalog work/lounge-anchors/common.rmap
+python scripts/recovery.py kitti "$kitti09" "$poses09" work/kitti-recovery --catalog work/kitti-anchors/common.rmap
+python scripts/recovery.py bedroom "$bedroom" "$bedroom/bedroom.log" work/bedroom-recovery
+python scripts/check_pairs.py "$kitti09" "$poses09" work/kitti-anchors --output work/kitti-check.json
+```
+
+Use `--method guided` or `--method refined` with `measure.py` to test the streaming variants. Their effects depend on how often the tracker is lost with an empty backlog. The long Bedroom condition uses `--hz 0.4` and the same 10 Hz stress test. All long runs use the full stream.
+
 ## External sparse baseline
 
 The [ORB-SLAM2](https://github.com/raulmur/ORB_SLAM2) headless driver is for an independent checkout. The executable remains local. It uses the upstream tracker, mapping, loop detection and vocabulary. The adapter disables the display, supplies compatibility includes for OpenCV 4 and modern C++, and sends a single pair per request. It receives the upstream tracking state and online pose. A lost-state matrix receives no pose credit.

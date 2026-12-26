@@ -42,6 +42,8 @@ class Estimate:
     conflict: float = 0.0
     overlap: float = 0.0
     support: float = 0.0
+    occluded: float = 0.0
+    missing: float = 0.0
 
     @property
     def score(self):
@@ -236,6 +238,11 @@ def compare(ref, ref_camera, obs, estimate):
         dz = np.abs(seen[visible] - expected[visible])
         tol = 0.06 + expected[visible] * (0.16 if obs.camera.baseline else 0.06)
         estimate.conflict = float(np.mean(dz > tol))
+        # A closer surface can hide the reference. A longer ray would have to
+        # pass through it, which directly contradicts the projected geometry.
+        delta = seen[visible] - expected[visible]
+        estimate.occluded = float(np.mean(delta < -tol))
+        estimate.missing = float(np.mean(delta > tol))
         # Blur only at probe resolution to reduce dependence on subpixel offsets.
         low = obs.probe["grey"]
         col = np.clip((i * GRID[0] / obs.camera.width).astype(int), 0, GRID[0] - 1)
@@ -244,7 +251,22 @@ def compare(ref, ref_camera, obs, estimate):
         estimate.support = float(np.mean((dgrey[visible] < 38) & (dz <= tol)))
 
 
-def match(anchors, ref_camera, probe, obs, cfg):
+def _expand(seed, mutual, anchors, obs, minimum):
+    """Use the seed for correspondence search only. The full quota still applies."""
+    pairs = [(m.queryIdx, m.trainIdx) for m, _ in mutual if m.distance <= 80]
+    if len(pairs) < minimum:
+        return None
+    i, j = np.array(pairs).T
+    xyz = transform(inverse(seed.pose), anchors["xyz"][i])
+    uv, inside = project(obs.camera, xyz)
+    error = np.linalg.norm(uv - obs.uv[j], axis=1)
+    dz = np.abs(xyz[:, 2] - obs.features["xyz"][j, 2])
+    depth_tol = 0.06 + xyz[:, 2] * (0.16 if obs.camera.baseline else 0.06)
+    keep = inside & (error < 4.0) & (dz < depth_tol)
+    return solve(anchors["xyz"][i[keep]], obs.uv[j[keep]], obs.camera, minimum)
+
+
+def match(anchors, ref_camera, probe, obs, cfg, *, guided=False):
     """Mutual descriptor matching, a ratio test, then independent geometry verification."""
     if min(len(anchors), len(obs.features)) < cfg.min_inliers:
         return None
@@ -252,17 +274,19 @@ def match(anchors, ref_camera, probe, obs, cfg):
     a, b = anchors["desc"], obs.features["desc"]
     pairs = bf.knnMatch(a, b, k=2)
     reverse = {m.queryIdx: m.trainIdx for m in bf.match(b, a)}
+    mutual = [(m, n) for m, n in pairs if reverse.get(m.trainIdx) == m.queryIdx]
     good = [
         (m.queryIdx, m.trainIdx)
-        for m, n in pairs
-        if m.distance < 0.8 * n.distance
-        and m.distance <= 68
-        and reverse.get(m.trainIdx) == m.queryIdx
+        for m, n in mutual
+        if m.distance < 0.8 * n.distance and m.distance <= 68
     ]
-    if len(good) < cfg.min_inliers:
+    minimum = max(8, cfg.min_inliers // 2) if guided else cfg.min_inliers
+    if len(good) < minimum:
         return None
     i, j = np.array(good).T
-    estimate = solve(anchors["xyz"][i], obs.uv[j], obs.camera, cfg.min_inliers)
+    estimate = solve(anchors["xyz"][i], obs.uv[j], obs.camera, minimum)
+    if guided and estimate is not None:
+        estimate = _expand(estimate, mutual, anchors, obs, cfg.min_inliers)
     if estimate is not None:
         compare(probe, ref_camera, obs, estimate)
     return estimate

@@ -84,24 +84,29 @@ def change_anchors(store, policy, source, created):
     return timings
 
 
-def predict(store, source, created, cold, stop, delta):
+def predict(store, source, created, cold, stop, delta, guided=False, *, later=None):
     held = {created[pid] + delta: pid for pid in sorted(cold) if created[pid] + delta < stop}
+    step, offset = later or (10, 0)
+    if later:
+        held = {}
     results = []
     for i, sample in enumerate(samples(source)):
-        if i not in held and (i < stop or (i - stop) % 10):
+        if i not in held and (i < stop or (i - stop) % step != offset):
             continue
         begin = time.perf_counter()
         obs = observe(sample.decode(store.cfg.input_pixels), store.cfg)
-        best, status = retrieve(store, obs)
+        detail = {}
+        best, status = retrieve(store, obs, guided=guided, diagnostics=detail)
         elapsed = (time.perf_counter() - begin) * 1000
         pid = best[0] if best else None
         pred = best[1].pose.tolist() if best else None
         fidelity = None
-        if best and i in held:
+        if best and (later or i in held):
             # Single-page reload, with no fusion of the withheld measurement.
             data = store.level(pid)
             result = render(obs.camera, best[2], [(store.pose(pid), data)])
             fidelity = result.compare(obs)
+            del data, result
         end_ms = (time.perf_counter() - begin) * 1000
         top = store.shortlist(obs.signature, 1)[0]
         vector = store.scalar("SELECT vector FROM signatures WHERE id=?", (top,))
@@ -113,6 +118,7 @@ def predict(store, source, created, cold, stop, delta):
                 "source": held.get(i),
                 "page": pid,
                 "status": status,
+                "guided": bool(detail.get("guided_checks")),
                 "local": pred,
                 "retrieval_ms": elapsed,
                 "through_render_ms": end_ms,
@@ -177,7 +183,7 @@ def score(rows, created, cold, ref, route):
     }
 
 
-def measure_one(policy, source, out, stop, delta, created, cold):
+def measure_one(policy, source, out, stop, delta, created, cold, guided):
     cv2.setNumThreads(1)
     cv2.ocl.setUseOpenCL(False)
     cv2.setRNGSeed(42)
@@ -186,7 +192,7 @@ def measure_one(policy, source, out, stop, delta, created, cold):
         common.backup(target)
     with Store(target) as store:
         selection = change_anchors(store, policy, source, created)
-        rows = predict(store, source, created, cold, stop, delta)
+        rows = predict(store, source, created, cold, stop, delta, guided)
         return rows, {
             "anchor_bytes": store.scalar("SELECT sum(length(anchors)) FROM landmarks"),
             "appearance_bytes": store.scalar("SELECT sum(length(data)) FROM appearance"),
@@ -205,6 +211,7 @@ def main():
     p.add_argument("--stop", type=int, required=True)
     p.add_argument("--delta", type=int, default=1)
     p.add_argument("--anchors", type=int, default=240)
+    p.add_argument("--guided", action="store_true", help="allow a second, guided geometric pass")
     args = p.parse_args()
     expected = json.loads(
         (Path(__file__).resolve().parents[1] / "docs" / "inputs.json").read_text()
@@ -229,7 +236,15 @@ def main():
             max_workers=1, mp_context=multiprocessing.get_context("spawn")
         ) as pool:
             rows, metrics = pool.submit(
-                measure_one, policy, args.source, args.out, args.stop, args.delta, created, cold
+                measure_one,
+                policy,
+                args.source,
+                args.out,
+                args.stop,
+                args.delta,
+                created,
+                cold,
+                args.guided,
             ).result()
         predictions[policy] = rows
         results[policy] = metrics
@@ -266,6 +281,7 @@ def main():
         "cold_pages": len(cold),
         "anchors_per_page": args.anchors,
         "delta": args.delta,
+        "guided": args.guided,
         "methods": results,
     }
     (args.out / "scores.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")

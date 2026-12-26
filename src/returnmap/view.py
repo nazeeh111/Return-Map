@@ -164,6 +164,7 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
                 "alignment",
                 "rival",
                 "searched",
+                "guided_checks",
                 "appearance_bytes",
                 "fidelity",
                 "candidate_rejected",

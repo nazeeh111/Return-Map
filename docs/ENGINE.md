@@ -16,6 +16,7 @@ Return Map uses a single SQLite file and a single writer. There is no service, d
 | --- | --- | --- |
 | `balanced` | Spatial round-robin by response | Full local precision, periodic fusion |
 | `distinct` | Same grid and slots with a penalty for descriptors seen in similar earlier keyframes | Same as balanced |
+| `guided` | Balanced with a wider second search and geometric rematching on otherwise failed global relocalization | Same as balanced |
 | `refined` | Balanced, then bounded color and depth alignment on verified cold relocalization | Same as balanced |
 | `compact` | Balanced | Half-precision local coordinates and scale, same sample quota |
 | `paging` | Strongest responses | Plain LRU, no further fusion |
@@ -23,6 +24,14 @@ Return Map uses a single SQLite file and a single writer. There is no service, d
 | `sparse` | Balanced | No appearance |
 
 The equal-cost anchor experiment changes only the anchors on copies of a common map. Whole-journey paging and balanced comparisons also vary fusion. The policies are local controls, independent of named external systems.
+
+## Guided search after a refusal
+
+`return-map locate MAP SEGMENT --guided` first runs the usual search. A verified pose or an ambiguity ends that search. If no candidate verifies, a second pass may examine twice as many thumbnails, up to 64. It uses a smaller set of reliable correspondences to propose a transform. That seed cannot be accepted. It predicts where to find further mutual descriptor matches with compatible depth. A second robust fit must meet the full inlier requirement and pass an independent probe test. No second vocabulary, image or feature array is stored.
+
+Foreground occlusion can change with viewpoint. The guided pass needs at least 45% overlap and 50% combined color and depth support. With a displaced RGB-D camera, it can accept up to 24% total depth disagreement only when at most 20% is nearer than expected and at most 7.5% is behind a predicted surface. Stereo keeps its original depth gate. The inspector shows these two types of evidence separately. A changed or repetitive scene can still mislead both passes.
+
+Use `--policy guided` for the same fallback during streaming relocalization. It sits outside routine odometry and loop proposals, and is disabled under queue pressure. Wider search trades more verification time for a chance to recover without adding retained observations. Use `--no-guided` to restrict a read-only query to the first pass.
 
 ## Direct alignment on a return
 

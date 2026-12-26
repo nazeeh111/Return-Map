@@ -47,11 +47,34 @@ def _evidence(page, estimate):
         "overlap": estimate.overlap,
         "support": estimate.support,
         "conflict": estimate.conflict,
+        "occluded": estimate.occluded,
+        "missing": estimate.missing,
         "median_px": estimate.median_px,
     }
 
 
-def retrieve(store, obs, *, before=None, limit=None, diagnostics=None):
+def _guided_status(est, camera):
+    if est is None:
+        return "no_match"
+    # The extra pass requires substantial independent support. Only allow a
+    # limited amount of foreground occlusion after a clear viewpoint change.
+    if est.overlap < 0.45 or est.support < 0.50:
+        return "conflict"
+    if assess(est, camera) == "verified":
+        return "verified"
+    moved = angle(est.pose) > 0.08 or np.linalg.norm(est.pose[:3, 3]) > 0.1
+    if (
+        moved
+        and not camera.baseline
+        and est.conflict <= 0.24
+        and est.occluded <= 0.20
+        and est.missing <= 0.075
+    ):
+        return "verified"
+    return "conflict"
+
+
+def _search(store, obs, *, before, limit, diagnostics, guided):
     cfg = store.cfg
     candidates = store.shortlist(obs.signature, limit or cfg.candidates, before=before)
     accepted = []
@@ -61,8 +84,8 @@ def retrieve(store, obs, *, before=None, limit=None, diagnostics=None):
     rejected = "no_match"
     for page in candidates:
         anchors, cam, probe = store.anchors(page)
-        estimate = match(anchors, cam, probe, obs, cfg)
-        status = assess(estimate, obs.camera)
+        estimate = match(anchors, cam, probe, obs, cfg, guided=guided)
+        status = _guided_status(estimate, obs.camera) if guided else assess(estimate, obs.camera)
         if status == "verified":
             accepted.append((page, estimate, store.pose(page) @ estimate.pose))
         elif status == "conflict":
@@ -91,6 +114,28 @@ def retrieve(store, obs, *, before=None, limit=None, diagnostics=None):
     return best, "verified"
 
 
+def retrieve(store, obs, *, before=None, limit=None, diagnostics=None, guided=False):
+    """Only an unsuccessful, unambiguous first pass may trigger guided matching."""
+    result, reason = _search(
+        store, obs, before=before, limit=limit, diagnostics=diagnostics, guided=False
+    )
+    if not guided or result is not None or reason == "ambiguous":
+        return result, reason
+    second = {}
+    result, rejection = _search(
+        store,
+        obs,
+        before=before,
+        limit=min(64, 2 * (limit or store.cfg.candidates)),
+        diagnostics=second,
+        guided=True,
+    )
+    if diagnostics is not None:
+        diagnostics["guided_checks"] = second.pop("searched")
+        diagnostics.update(second)
+    return result, reason if rejection == "no_match" else rejection
+
+
 def refine_verified(store, obs, page, seed, data):
     """Keep the accepted estimate if the local proposal fails an independent depth check."""
     proposal = registration.align(obs, seed, data, store.cfg)
@@ -112,12 +157,14 @@ def refine_verified(store, obs, page, seed, data):
     }
 
 
-def locate(path, frame, *, refine=None):
+def locate(path, frame, *, refine=None, guided=None):
     """Read-only localization from a fresh segment. A refusal has no invented pose."""
     with Store(path, readonly=True) as store:
         obs = observe(frame, store.cfg)
         diagnostics = {}
-        match_, status = retrieve(store, obs, diagnostics=diagnostics)
+        if guided is None:
+            guided = store.cfg.policy == "guided"
+        match_, status = retrieve(store, obs, diagnostics=diagnostics, guided=guided)
         if match_ is None:
             return {"status": status, "page": None, "pose": None, **diagnostics}
         page, est, world = match_
@@ -229,7 +276,9 @@ class Mapper:
                     info.update(status="tracked", reason="local_keyframe")
                     return self.page, self.store.pose(self.page) @ fallback.pose, fallback, info
         if est is None:
-            best, status = retrieve(self.store, obs, diagnostics=info)
+            best, status = retrieve(
+                self.store, obs, diagnostics=info, guided=cfg.policy == "guided" and not pressure
+            )
             if best is None:
                 if status != "no_match" or info["reason"] != "conflict":
                     info["reason"] = status
