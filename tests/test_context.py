@@ -65,14 +65,14 @@ def test_context_is_bounded_and_leaves_primary_unchanged(adjacent, monkeypatch):
 
 
 def test_no_mixed_revision_if_writer_commits_during_render(adjacent, monkeypatch):
-    render = appearance.render
+    render = appearance.render_page
 
     def changed(*args, **kwargs):
         with Store(adjacent) as writer:
             writer.annotate(1, [0, 0, 2], "Committed between reads")
         return render(*args, **kwargs)
 
-    monkeypatch.setattr(appearance, "render", changed)
+    monkeypatch.setattr(appearance, "render_page", changed)
     reply, image = locate_and_render(adjacent, station(), context=True)
     assert reply["context_interrupted"] and not reply["context"]
     assert not image.supplemental.any()
@@ -160,3 +160,37 @@ def test_query_evidence_rejects_changed_pixels_or_poses(monkeypatch):
     ):
         with pytest.raises(ValueError):
             check_pairs({"single": [record], "context": [{**record, **changed}]}, {1})
+
+
+@pytest.mark.parametrize("stereo", [False, True])
+def test_camera_strips_and_masked_error_match_full_precision(stereo):
+    obs = observe(station(stereo=stereo), DEMO_CONFIG)
+    points, _ = appearance.build(obs, DEMO_CONFIG)
+    points["sigma"][::3] *= 2.5
+    pose = np.eye(4)
+    pose[0, 3] = 0.061
+    full = appearance.render(obs.camera, pose, [(np.eye(4), points)])
+    actual = appearance.render_page(obs.camera, pose, points)
+    for key in ("rgb", "depth", "measured", "uncertainty"):
+        np.testing.assert_array_equal(getattr(actual, key), getattr(full, key))
+    valid = full.measured & (obs.depth > 0)
+    mse = np.mean((full.rgb[valid].astype(float) - obs.rgb[valid]) ** 2)
+    depth = np.sqrt(np.mean((full.depth[valid].astype(float) - obs.depth[valid]) ** 2))
+    score = actual.compare(obs)
+    assert score["pixels"] == int(valid.sum()) > 0
+    assert score["psnr_db"] == pytest.approx(10 * np.log10(255**2 / mse), abs=1e-7)
+    assert score["depth_rmse_m"] == pytest.approx(depth, rel=1e-6)
+
+
+def test_masked_metrics_exclude_extreme_values_outside_support():
+    obs = observe(station(), DEMO_CONFIG)
+    mask = np.zeros_like(obs.depth, bool)
+    mask[2:5, 2:5] = True
+    image = appearance.Render(
+        np.full_like(obs.rgb, 255), np.full_like(obs.depth, 1e5), mask, np.zeros_like(obs.depth)
+    )
+    obs.rgb[:] = 0
+    obs.depth[:] = 3
+    image.depth[mask] = 4
+    score = image.compare(obs)
+    assert score == {"coverage": 9 / mask.size, "pixels": 9, "psnr_db": 0.0, "depth_rmse_m": 1.0}

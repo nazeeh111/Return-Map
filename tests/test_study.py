@@ -202,6 +202,13 @@ def test_published_report_matches_the_plan(study_module):
     render["methods"]["banded"][1]["sha256"] = "0" * 64
     with pytest.raises(ValueError, match="different rendered"):
         study_module.check_renderer(render)
+    context = deepcopy(bundle["groups"]["context-lounge"]["data"])
+    context["held"]["coverage_per_query"]["combined"] += 0.1
+    with pytest.raises(ValueError, match="failure credit"):
+        study_module.check_context(context, "lounge", 3000)
+    context["shared_map_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="differs from 64-anchor"):
+        study_module.match_context(context, bundle["groups"]["limited-lounge"]["data"])
     restart = bundle["groups"]["restart-kitti"]["data"]
     for values in (
         {"read_only_succeeded": True},
@@ -301,3 +308,15 @@ def test_recovered_motion_prefix_requires_supported_evictions(study_module):
             study_module.check_motion_prefix(dict(data, prefix_summary={**summary, **values}))
     with pytest.raises(ValueError, match="prefix"):
         study_module.check_motion_prefix(dict(data, cold_pages=0))
+
+
+def test_common_pose_counts_are_intersections(study_module):
+    runs = [
+        {"method": "balanced", "metrics": {"offered": 10, "scored_poses": 8, "online_ate_m": 0.4}},
+        {"method": "orb2", "metrics": {"offered": 10, "scored_poses": 9, "online_ate_m": 0.6}},
+    ]
+    item = {"shared": 8, "balanced_ate_m": 0.4, "method_ate_m": 0.5}
+    study_module.check_shared(runs, {"orb2": item})
+    for changes in ({"shared": 6}, {"shared": 9}, {"balanced_ate_m": 0.3}):
+        with pytest.raises(ValueError):
+            study_module.check_shared(runs, {"orb2": dict(item, **changes)})

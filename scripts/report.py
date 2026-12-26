@@ -88,7 +88,7 @@ def legend(*labels):
     )
 
 
-def journey(name, runs):
+def journey(name, runs, shared=None):
     hz = runs[0]["hz"]
     n = runs[0]["metrics"]["offered"]
     rate = f"{hz:g} Hz" if hz else "Unpaced"
@@ -204,6 +204,24 @@ def journey(name, runs):
         "Method|Posed|Complete|Tracked|Lost|Dropped|ATE m|p95 ms|RAM MiB|Disk MiB",
         primary,
     )
+    if shared:
+        scored = {r["method"]: r["metrics"]["scored_poses"] for r in runs}
+        body += table(
+            "Trajectory error on the same frames",
+            "Compared with balanced|Shared / offered|Balanced only|Other only|Balanced m|Other m",
+            [
+                [
+                    method(key),
+                    outcome(pair["shared"], n),
+                    cell(scored["balanced"] - pair["shared"]),
+                    cell(scored[key] - pair["shared"]),
+                    cell(pair["balanced_ate_m"], 3),
+                    cell(pair["method_ate_m"], 3),
+                ]
+                for key, pair in shared.items()
+            ],
+        )
+        body += "<p>Each row aligns the two online paths independently to the reference at exactly the same source indices. The subset changes between rows. A small common subset can hide the hardest views. Check the full completion counts above.</p>"
     body += table(
         "Accepted cold returns and loop correction",
         "Method|Evictions|Correct|Wrong|Unscored|Corrections|Before m|After m|Final ATE m",
@@ -434,6 +452,76 @@ def limited(data):
     return "Recovery", "64 anchors · local projection", body
 
 
+def context(data):
+    body = f"<p>Two independent workers opened the same 64-anchor map for {data['matched_queries']:,} paired guided queries. Decisions, poses and all original measured pixels matched. The additional region contains measurements from adjacent pages. Its quality can differ from the verified page.</p>"
+    if data["route"] == "walk":
+        body += "<p>This uses the repaired walking prefix. One page has no reference within the timestamp tolerance.</p>"
+    if data["route"] == "karlsruhe":
+        body += "<p>The position check here is a 7 m proxy. Orientation and departure opportunities are unavailable.</p>"
+    outcomes, quality, costs = [], [], []
+    for key, label in (("held", "Held"), ("later", "Later")):
+        r = data[key]
+        outcomes.append(
+            [
+                cell(label),
+                outcome(r["correct_cold"], r["queries"]),
+                cell(r["extra_views"]),
+                cell(r["warm"]),
+                cell(r["refused"]),
+                cell(r["wrong"]),
+                cell(r["unscored"]),
+                outcome(r["eligible_hits"], r["eligible"]),
+            ]
+        )
+        for region, title, denom in (
+            ("original", "Page", "primary"),
+            ("extended", "Combined", "combined"),
+            ("added", "Added only", None),
+        ):
+            part = r[region]
+            quality.append(
+                [
+                    cell(label + " · " + title),
+                    stat(part, "coverage", 2, scale=100),
+                    cell(r["coverage_per_query"].get(denom), 2, 100),
+                    stat(part, "psnr_db", 0, "n"),
+                    stat(part, "psnr_db"),
+                    stat(part, "depth_rmse_m", 3),
+                ]
+            )
+        for method, title in (("single", "Page"), ("context", "Combined")):
+            m = r["methods"][method]
+            costs.append(
+                [
+                    cell(label + " · " + title),
+                    cell(m["neighbor_reads"]),
+                    cell(m["read_bytes"], 2, 1 / MIB),
+                    stat(m, "cpu_ms"),
+                    stat(m, "latency_ms", 0, "p95"),
+                    cell(data["peak_rss_bytes"][method], 2, 1 / MIB),
+                ]
+            )
+    body += table(
+        "Unchanged search outcomes",
+        "Probe|Correct cold|Gained pixels|Warm|Refused|Wrong|Unscored|Opportunity hits",
+        outcomes,
+    )
+    body += "<p>Gained pixels counts correct cold responses with additional supported pixels at valid query depths. Later queries can include nearby views without a departure.</p>"
+    body += table(
+        "Support and fidelity",
+        "Region|Correct cold %|All queries %|Views with PSNR|PSNR dB|Depth RMSE m",
+        quality,
+    )
+    body += "<p>Coverage is the fraction of valid input ranges supported by the render. All-query coverage credits zero on failure. Added only isolates the new region. Color and range errors use shared pixels in each region, so a change in PSNR can reflect a change in support.</p>"
+    body += table(
+        "Cost including search and rendering",
+        "Probe|Neighbor reads|Payload MiB|Mean CPU ms|p95 ms|Worker RAM MiB",
+        costs,
+    )
+    body += "<p>Bytes are total logical appearance reads. Latency includes decode and any rendering, including unsuccessful attempts. Peak RAM covers the full worker across both sets.</p>"
+    return "Appearance", "Adjacent page support", body
+
+
 def renderer(data):
     body = "<p>Three fresh processes per renderer. Each rendered the same thirty views on the unpaced balanced map. RGB, depth, uncertainty and coverage masks matched byte for byte. The map did not change.</p>"
     body += table(
@@ -655,13 +743,15 @@ def render(bundle):
     for name, g in groups.items():
         kind, route, data = g["kind"], g["route"], g["data"]
         if kind == "journey":
-            result = journey(name, data)
+            result = journey(name, data, g.get("common_poses"))
         elif kind == "retention":
             result = retention(data)
         elif kind == "recovery":
             result = recovery(data)
         elif kind == "limited":
             result = limited(data)
+        elif kind == "context":
+            result = context(data)
         elif kind == "renderer":
             result = renderer(data)
         elif kind == "no_eviction":

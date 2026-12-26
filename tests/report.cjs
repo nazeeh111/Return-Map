@@ -114,3 +114,12 @@ test("walking repair keeps unscored responses and withholds unsupported distance
   assert.match(repair.body,/>14\/19<\/td>/);
   assert.equal(repair.body.match(/<td>—<\/td><td>—<\/td>/g).length,3);
 });
+
+
+test("paired views separate query coverage, new support and worker cost",()=>{
+  for (const p of panels.filter(p=>p.id.startsWith("context-"))) {
+    for(const label of ["Added only","All queries %","Views with PSNR","Worker RAM MiB","Neighbor reads"]) {
+      assert.ok(p.body.includes(label),p.id+" "+label);
+    }
+  }
+});

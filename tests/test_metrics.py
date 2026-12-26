@@ -212,3 +212,46 @@ def test_missing_origin_keeps_accepted_queries_without_claiming_distant_negative
     assert result["missing_page_references"] == result["distance_unscored"] == 1
     assert result["coverage_per_withheld"] == 0.5 / 4
     assert result["later_retrieval_ms"]["n"] == 1
+
+
+def test_shared_pose_comparison_uses_reference_and_both_predictions(scoring, tmp_path):
+    import json
+
+    from common_poses import paired, positions
+
+    times = np.full(6, np.nan)
+
+    def read(method, drop, changed=False):
+        path = tmp_path / (method + ".jsonl")
+        with path.open("x") as f:
+            for i in (0, 1, 3, 4, 2, 5):
+                if i == drop:
+                    print(json.dumps({"input": i, "status": "dropped"}), file=f)
+                    continue
+                mat = np.eye(4)
+                mat[:3, 3] = [i, i**2, i**3]
+                if i == 4 and method != "balanced":
+                    mat[0, 3] += 100
+                print(
+                    json.dumps(
+                        {
+                            "input": i,
+                            "status": "tracked",
+                            "time": i + int(changed),
+                            "pose": mat.tolist(),
+                        }
+                    ),
+                    file=f,
+                )
+        return positions(path, times)
+
+    a = read("balanced", 4)
+    b = read("other", 2)
+    reference = a.copy()
+    reference[5] = np.nan
+    row = paired(a, b, reference)
+    assert row["shared"] == 3 and row["method_ate_m"] < 1e-9 and row["balanced_ate_m"] < 1e-9
+    reference[3] = np.nan
+    assert paired(a, b, reference)["method_ate_m"] is None
+    with pytest.raises(ValueError, match="different times"):
+        read("wrong", 2, True)

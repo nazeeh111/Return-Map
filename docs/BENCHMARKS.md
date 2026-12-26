@@ -130,6 +130,26 @@ python scripts/limited.py walk "$walk" "$walk/groundtruth.txt" work/results/limi
 
 Motion warnings count uncertain but posed frames. Inspect the trajectory error and the measured coverage with that count. A warning prevents geometry updates and loop proposals. These runs cannot establish performance across other moving scenes.
 
+### Adjacent page support
+
+At the measured context revision, pass the same 64-anchor `common.rmap` used by the limited search. Use the repaired map only for walking RPY. Each process reads sensor frames with no prior camera state. The scorer compares every original supported pixel by digest, including range and uncertainty, checks matching poses and unchanged maps, then evaluates the new region.
+
+```sh
+python scripts/context_study.py lounge "$lounge" "$lounge/lounge_trajectory.log" \
+  work/results/ret-lounge-hard/common.rmap work/results/context-lounge
+```
+
+Use the corresponding `ret-ROUTE-hard` map for TUM RPY, Karlsruhe and KITTI 09. The other maps come from `limited-ROUTE` or `limited-walk-repair`. The two timed query processes write private JSONL predictions. Only their aggregate measurements can go in the public bundle.
+
+### Stereo flow
+
+At revision `03c2a5e`, run both tracking methods on each complete stereo recording. Use the unpaced command on Karlsruhe and both KITTI sequences, then the fixed rate on both KITTI sequences. Use new paths for each.
+
+```sh
+python scripts/compare.py kitti "$kitti09" "$poses09" work/results/kitti-stereo --hz 0 --parallel --methods balanced stereo-flow
+python scripts/compare.py kitti "$kitti09" "$poses09" work/results/kitti-stereo-paced --hz 0.2 --parallel --methods balanced stereo-flow
+```
+
 ### Reproduce a renderer memory check
 
 Use a trusted unpaced balanced map and its original input directory. This compares numerical outputs, including unknown regions, in a fresh process. Run the same script with the indicated version of Return Map installed in each environment.
@@ -257,6 +277,8 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `xyz-fast`, `walk-fast`, `kitti05-fast` | The same additional recordings at 10 Hz |
 | `walk-paced`, `ROUTE-background` | Moving foreground check at 0.2 Hz on walking RPY and unpaced on four RGB-D routes |
 | `limited-walk-repair` | Three searches on the repaired walking RPY prefix |
+| `context-ROUTE` | Same-map measured coverage on each of eight prefixes |
+| `ROUTE-stereo`, `ROUTE-stereo-paced` | Unpaced on three drives, then 0.2 Hz on the two KITTI routes |
 
 Each group in the published JSON identifies its measured revision. The stereo consistency check, the two correction checks and the failed walking prefix originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
 
@@ -284,5 +306,7 @@ python scripts/study.py --from-runs work/results --out work/local-study.json
 python scripts/report.py work/local-study.json work/local-study.html
 node tests/report.cjs work/local-study.html
 ```
+
+For the additional matched-pose tables, append `--reference ROUTE FILE` once per recording to the collection command. For example, `--reference lounge "$lounge/lounge_trajectory.log" --reference kitti "$poses09"` adds the Lounge and KITTI 09 tables. The distributed study includes all eight routes. Only the offline collector receives these paths. It rechecks the reference digest, timestamps, scored counts and original error of each online path before comparing shared indices. The intersection differs for each row. Each trajectory gets an independent rigid alignment without scale adjustment. Fewer than three shared observations have no reported error. A poor tracking result can have a low error on the few remaining observations.
 
 For local exploration of a subset of the experiment IDs, add `--partial` to both Python commands. The release verifier requires the full inventory. For a new experiment with a different revision or schedule, use the individual JSON reports directly. They cannot verify as the original study.

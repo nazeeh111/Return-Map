@@ -71,7 +71,7 @@ def check(root, route, path, *, partial=False):
         result["max_rotation_change_deg"] = max(result["max_rotation_change_deg"], abs(b - a))
 
     for name, (kind, sensor, _, _, _) in inventory().items():
-        if sensor != route or kind in ("stereo", "renderer"):
+        if sensor != route or kind in ("stereo", "renderer", "restart"):
             continue
         directory = root / name
         scores = directory / "scores.json"
@@ -89,6 +89,30 @@ def check(root, route, path, *, partial=False):
                     n += 1
                 if n != run["metrics"]["cold_accepted"]:
                     raise ValueError("missing cold responses")
+            continue
+        if kind == "context":
+            path = root / ("limited-" + route) / "common.rmap"
+            if not path.is_file():
+                path = root / ("ret-" + route + "-hard") / "common.rmap"
+            with Store(path, readonly=True) as db:
+                created, cold, stop = catalog(db)
+                for arm in group["order"]:
+                    queries = set()
+                    with (directory / (arm + ".jsonl")).open() as f:
+                        for line in f:
+                            row = json.loads(line)
+                            if row["input"] >= stop:
+                                queries.add(row["input"])
+                            if row["page"]:
+                                page = row["page"]
+                                observe(
+                                    created[page],
+                                    row["input"],
+                                    inverse(db.pose(page)) @ np.asarray(row["pose"]),
+                                )
+                old = opportunities(created, cold, raw, queries, route in KITTI)
+                new = opportunities(created, cold, projected, queries, route in KITTI)
+                result["changed_opportunities"] += len(old ^ new)
             continue
         created, cold, stop = page_origins(root, name, route, kind)
         for method in group["methods"]:

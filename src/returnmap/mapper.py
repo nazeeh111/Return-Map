@@ -220,7 +220,7 @@ def _query(path, frame, refine, guided, render, context=False):
         revision = store.scalar("PRAGMA data_version") if neighbors else None
         store.db.rollback()
         start = perf_counter()
-        image = appearance.render(obs.camera, local, ((np.eye(4), data),))
+        image = appearance.render_page(obs.camera, local, data)
         result.update(
             camera=asdict(obs.camera),
             page_level=level if len(data) else None,

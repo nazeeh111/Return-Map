@@ -111,19 +111,21 @@ class Render:
     def compare(self, obs):
         truth = obs.depth > 0
         common = self.measured & truth
-        coverage = float(common.sum() / max(1, truth.sum()))
+        pixels = int(np.count_nonzero(common))
         result = {
-            "coverage": coverage,
-            "pixels": int(common.sum()),
+            "coverage": pixels / max(1, int(np.count_nonzero(truth))),
+            "pixels": pixels,
             "psnr_db": None,
             "depth_rmse_m": None,
         }
-        if common.any():
-            error = self.rgb[common].astype(np.float32) - obs.rgb[common]
-            mse = float(np.mean(error**2))
+        if pixels:
+            # Accumulate squared errors on the mask without gathering image-sized copies.
+            mask = common.view(np.uint8)
+            mse = cv2.norm(self.rgb, obs.rgb, cv2.NORM_L2SQR, mask) / (3 * pixels)
+            depth = cv2.norm(self.depth, obs.depth, cv2.NORM_L2SQR, mask) / pixels
             result.update(
                 psnr_db=float(10 * np.log10(255**2 / max(mse, 1e-6))),
-                depth_rmse_m=float(np.sqrt(np.mean((self.depth[common] - obs.depth[common]) ** 2))),
+                depth_rmse_m=float(np.sqrt(depth)),
             )
         return result
 
@@ -234,6 +236,35 @@ def _render_rows(camera, camera_pose, pages, top, bottom):
     )
 
 
+def _windows(camera):
+    step = min(80, max(8, camera.height // 3))
+    for start in range(0, camera.height, step):
+        end = min(camera.height, start + step)
+        # The widest Gaussian has radius nine. Include its entire halo.
+        top, bottom = max(0, start - 9), min(camera.height, end + 9)
+        core = slice(start - top, end - top)
+        yield top, bottom, core, slice(start, end)
+
+
+def render_page(camera, pose, points):
+    """Render one verified payload with one output and a small Gaussian working strip."""
+    shape = (camera.height, camera.width)
+    result = Render(
+        np.empty((*shape, 3), np.uint8),
+        np.empty(shape, np.float32),
+        np.empty(shape, bool),
+        np.empty(shape, np.float32),
+    )
+    for top, bottom, core, region in _windows(camera):
+        part = _render_rows(camera, pose, ((np.eye(4), points),), top, bottom)
+        result.rgb[region] = part.rgb[core]
+        result.depth[region] = part.depth[core]
+        result.measured[region] = part.measured[core]
+        result.uncertainty[region] = part.uncertainty[core]
+        del part
+    return result
+
+
 def extend(camera, pose, image, world, points):
     """Fill gaps using one adjacent page without touching existing support.
 
@@ -245,14 +276,8 @@ def extend(camera, pose, image, world, points):
         image.supplemental = np.zeros_like(image.measured)
     base_size = np.count_nonzero(image.measured) - np.count_nonzero(image.supplemental)
     common = consistent = 0
-    step = min(80, max(8, camera.height // 3))
-    for start in range(0, camera.height, step):
-        end = min(camera.height, start + step)
-        region = slice(start, end)
-        # The widest Gaussian has radius nine. Include its entire halo.
-        top, bottom = max(0, start - 9), min(camera.height, end + 9)
+    for top, bottom, core, region in _windows(camera):
         part = _render_rows(camera, pose, ((world, points),), top, bottom)
-        core = slice(start - top, end - top)
         overlap = image.measured[region] & ~image.supplemental[region] & part.measured[core]
         ref = image.depth[region][overlap]
         error = np.abs(ref - part.depth[core][overlap])

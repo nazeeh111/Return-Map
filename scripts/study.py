@@ -21,6 +21,7 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+CONTEXT = "2d96e3c9f32c0d142ab27cd0291d0c684d28a00d"
 STEREO_FLOW = "03c2a5e31a8db6d865488beb78e6afca88d155f7"
 INTERRUPTION = "b96f4818fc69327879316a8a81e2d8da68331e03"
 MOTION_SCORE = "f84b8f873c755553ef64816431959eceb3ff0cfc"
@@ -29,6 +30,7 @@ LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
 # ordered module digest as well as the commit to reject mixed measurements.
 SOURCE_DIGEST = {
+    CONTEXT: "137ddf20a358cf034c504b17fd5c6f26601d55b9a5d1b6ffa6f9b28f10444933",
     STEREO_FLOW: "7f4f7b3c473794aa5d7372ccd98dad77c8d3bbc02560432be85488449dba6abe",
     MOTION: "6089d225f37d5524561026a43052dd87fe572b646b694ddc2acb1638f7b3e303",
     EXTRA: "f9931a84f4974af4233ba7675fc7b03d76c70b0793fa547016c7a82d7290c39c",
@@ -128,6 +130,8 @@ def inventory():
             group(
                 route + "-stereo-paced", "journey", route, STEREO_FLOW, 0.2, "balanced stereo-flow"
             )
+    for route in PREFIX:
+        group("context-" + route, "context", route, CONTEXT)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -322,6 +326,105 @@ def check_recovery(data, route, frames):
         require(
             math.isclose(row["coverage_per_query"], expected, abs_tol=1e-12),
             "wrong all-query coverage",
+        )
+
+
+def check_context(data, route, frames):
+    order = ["single", "context"]
+    if route in ("karlsruhe", "kitti", "kitti05"):
+        order.reverse()
+    rss = data["peak_rss_bytes"]
+    require(
+        data["order"] == order and set(rss) == set(order) and min(rss.values()) > 0,
+        "missing context worker",
+    )
+    held, later = data["held"], data["later"]
+    step = 30 if route == "bedroom" else 10
+    require(
+        re.fullmatch("[0-9a-f]{64}", data["shared_map_sha256"])
+        and later["queries"] == len(range(PREFIX[route], frames, step))
+        and data["matched_queries"] == held["queries"] + later["queries"]
+        and not held["eligible"],
+        "incorrect context schedule",
+    )
+    for rows in (held, later):
+        outcomes = ("correct_cold", "wrong", "refused", "unscored", "warm")
+        counts(rows, *outcomes, "queries", "extra_views", "eligible", "eligible_hits")
+        hits, n = rows["correct_cold"], rows["queries"]
+        require(
+            sum(rows[key] for key in outcomes) == n > 0
+            and rows["extra_views"] <= hits
+            and rows["eligible_hits"] <= min(rows["eligible"], hits)
+            and rows["eligible"] <= n
+            and (route != "karlsruhe" or rows["eligible"] == 0),
+            "incorrect context outcomes",
+        )
+        methods = rows["methods"]
+        require(set(methods) == set(order), "missing context control")
+        for arm, times in methods.items():
+            counts(times, "neighbor_reads", "read_bytes")
+            require(
+                times["latency_ms"]["n"] == times["cpu_ms"]["n"] == n
+                and times["neighbor_reads"] <= (0 if arm == "single" else 2 * (n - rows["refused"]))
+                and times["read_bytes"] >= methods["single"]["read_bytes"],
+                "incorrect context cost",
+            )
+        coverage = {}
+        for key in ("original", "extended", "added"):
+            stats = rows[key]
+            covered = stats["coverage"]
+            require(
+                (not hits and covered is None)
+                or (hits and covered["n"] == hits and 0 <= covered["mean"] <= 1),
+                "wrong number of covered views",
+            )
+            coverage[key] = covered["mean"] if covered else 0
+            color, depth = stats["psnr_db"], stats["depth_rmse_m"]
+            pixels = (color or {}).get("n", 0)
+            require(
+                pixels == (depth or {}).get("n", 0) <= hits
+                and (key != "added" or pixels == rows["extra_views"]),
+                "wrong fidelity denominator",
+            )
+        require(
+            math.isclose(
+                coverage["original"] + coverage["added"], coverage["extended"], abs_tol=1e-12
+            ),
+            "overlapping or lost coverage",
+        )
+        for key, arm in (("original", "primary"), ("extended", "combined")):
+            require(
+                math.isclose(
+                    coverage[key] * hits / n, rows["coverage_per_query"][arm], abs_tol=1e-12
+                ),
+                "wrong context failure credit",
+            )
+
+
+def match_context(data, original):
+    """The rendering comparison must revisit the same balanced map and probes."""
+    observed = data["held"]
+    guided = original["methods"]["guided"]
+    require(
+        data["shared_map_sha256"] == original["shared_map_sha256"]
+        and observed["queries"] == guided["withheld"]
+        and observed["correct_cold"] == guided["correct_cold"]
+        and observed["wrong"] == guided["wrong_accepts"]
+        and observed["unscored"] == guided.get("unscored_accepts", 0)
+        and observed["warm"] == guided["warm_choices"]
+        and observed["refused"] == guided["abstained"],
+        "context comparison differs from 64-anchor trial",
+    )
+    later = data["later"]
+    if "later" in guided:
+        checks = guided["later"]
+        require(
+            later["eligible"] == original["opportunities"]
+            and later["eligible_hits"] == checks["cold_recoveries_on_opportunities"]
+            and later["wrong"] == checks["wrong_pose"]
+            and later["unscored"] == checks["unscored"]
+            and later["queries"] - later["refused"] == checks["later_verified"],
+            "later context decisions differ",
         )
 
 
@@ -664,6 +767,8 @@ def check_group(name, data, expected):
         check_config(data["config"], "balanced", revision, data["config"]["memory_mib"])
         return check_live(data)
     require(data["prefix_frames"] == PREFIX[route], "wrong prefix length")
+    if kind == "context":
+        return check_context(data, route, expected["frames"])
     require(data.get("guided", False) is False, "unexpected guided mode")
     methods = data["methods"]
     if kind in ("alignment", "retention"):
@@ -768,6 +873,28 @@ def check_group(name, data, expected):
         check_limited(data, route, expected["frames"])
 
 
+def check_shared(runs, shared):
+    metrics = {row["method"]: row["metrics"] for row in runs}
+    base = metrics.pop("balanced")
+    require(set(shared) == set(metrics), "missing common-pose comparison")
+    for name, item in shared.items():
+        counts(item, "shared")
+        n = item["shared"]
+        a, b = base["scored_poses"], metrics[name]["scored_poses"]
+        require(max(0, a + b - base["offered"]) <= n <= min(a, b), "impossible shared count")
+        for k, original in (("balanced_ate_m", base), ("method_ate_m", metrics[name])):
+            err = item[k]
+            require(
+                (n < 3 and err is None) or (n >= 3 and err is not None and err >= 0),
+                "unsupported common-pose error",
+            )
+            if n >= 3 and n == original["scored_poses"]:
+                require(
+                    math.isclose(err, original["online_ate_m"], abs_tol=1e-8),
+                    "common-pose error differs",
+                )
+
+
 def validate(bundle, *, partial=False):
     public_fields(bundle)
     require(bundle["schema"] == SCHEMA, "unrecognized study")
@@ -788,13 +915,21 @@ def validate(bundle, *, partial=False):
         )
         try:
             check_group(name, group["data"], expected[route])
+            if "common_poses" in group:
+                require(kind == "journey" and len(group["data"]) > 1, "invalid common-pose group")
+                check_shared(group["data"], group["common_poses"])
+            if kind == "context":
+                control = "limited-walk-repair" if route == "walk" else "limited-" + route
+                if control in selected:
+                    match_context(group["data"], selected[control]["data"])
         except (KeyError, ValueError, TypeError) as e:
             raise ValueError(f"{name}: {e}") from e
 
 
-def collect(root, partial=False):
+def collect(root, partial=False, references=None):
     groups = {}
-    for name, (kind, route, version, _, _) in inventory().items():
+    inputs = json.loads((ROOT / "docs" / "inputs.json").read_text())
+    for name, (kind, route, version, hz, methods) in inventory().items():
         file = root / ("ret-kitti/check-pairs.json" if kind == "stereo" else name + "/scores.json")
         if partial and not file.exists():
             continue
@@ -848,9 +983,16 @@ def collect(root, partial=False):
             measured = data[0] if kind == "journey" else data
             provenance = {"revision": measured.get("revision")}
         groups[name] = {"kind": kind, "route": route, **provenance, "data": data}
+        if kind == "journey" and len(data) > 1 and references and route in references:
+            from common_poses import compare
+
+            check_journey(data, inputs[route], version, hz, methods)
+            groups[name]["common_poses"] = compare(
+                file.parent, data, route, references[route], inputs[route]
+            )
     bundle = {
         "schema": SCHEMA,
-        "inputs": json.loads((ROOT / "docs" / "inputs.json").read_text()),
+        "inputs": inputs,
         "groups": groups,
     }
     validate(bundle, partial=partial)
@@ -864,18 +1006,31 @@ if __name__ == "__main__":
     source.add_argument("--verify", type=Path)
     p.add_argument("--out", type=Path)
     p.add_argument(
+        "--reference",
+        nargs=2,
+        metavar=("ROUTE", "FILE"),
+        action="append",
+        default=[],
+        help="rescore the common tracked frames for this route after measurement",
+    )
+    p.add_argument(
         "--partial",
         action="store_true",
         help="explicitly allow a local preview with missing cohorts",
     )
     args = p.parse_args()
     if args.verify:
+        if args.reference:
+            p.error("--reference requires --from-runs")
         bundle = json.loads(args.verify.read_text())
         validate(bundle, partial=args.partial)
     else:
         if args.out is None:
             p.error("--from-runs needs --out")
-        bundle = collect(args.from_runs, args.partial)
+        refs = {k: Path(file) for k, file in args.reference}
+        if len(refs) != len(args.reference) or not set(refs) <= set(PREFIX):
+            p.error("provide each known reference at most once")
+        bundle = collect(args.from_runs, args.partial, refs)
         with args.out.open("x") as out:
             out.write(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
     print(f"Checked {len(bundle['groups'])} of {len(inventory())} experiment groups.")
