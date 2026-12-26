@@ -45,11 +45,47 @@ def test_exact_payload_accounting_and_drain_from_callback(tmp_path, monkeypatch)
     assert last.result()["backlog"] == 1 and last.result()["pressure"] == 0
     after = live.stats()
     assert after["closed"] and after["accepted"] == 3 and after["dropped"] == 1
+    assert after["completed"] == 3 and after["cancelled"] == after["failed"] == 0
     assert after["waiting"] == after["active_bytes"] == after["queued_bytes"] == 0
     with Store(path, readonly=True) as store:
         assert store.check()["frames"] == 3
     with pytest.raises(RuntimeError):
         live.submit(inputs[3])
+
+
+def test_failed_and_cancelled_submissions_are_not_receipts(tmp_path, monkeypatch):
+    started, release = Event(), Event()
+    process = Mapper.process
+
+    def wait_for_producer(self, *args, **kwargs):
+        started.set()
+        assert release.wait(60)
+        return process(self, *args, **kwargs)
+
+    monkeypatch.setattr(Mapper, "process", wait_for_producer)
+    first, other = station(), station(0.08, 0)
+    path = tmp_path / "failures.rmap"
+    callbacks = []
+    with Live(path, replace(DEMO_CONFIG, queue=2)) as live:
+        job = live.submit(first)
+        try:
+            assert started.wait(60)
+            assert live.submit(first).cancel()
+            conflict = live.submit(other)
+            conflict.add_done_callback(lambda _: callbacks.append(live.stats()))
+            assert live.stats()["completed"] == 0
+        finally:
+            release.set()
+        assert job.result()["frame"] == 1
+        with pytest.raises(ValueError, match="conflicting input"):
+            conflict.result()
+    end = live.stats()
+    assert end["accepted"] == 3 and end["dropped"] == 0
+    assert end["completed"] == end["failed"] == end["cancelled"] == 1
+    assert end["waiting"] == end["active_bytes"] == end["queued_bytes"] == 0
+    assert callbacks[0]["failed"] == 1
+    with Store(path, readonly=True) as db:
+        assert db.check()["frames"] == 1
 
 
 def test_one_slot_writer_does_not_force_coarse_until_waiting(tmp_path):

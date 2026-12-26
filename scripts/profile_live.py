@@ -54,6 +54,9 @@ def main():
 
     def completion(start, receipt):
         elapsed = (time.perf_counter() - start) * 1000
+        if receipt.cancelled():
+            errors.append(RuntimeError("worker job was cancelled"))
+            return
         if receipt.exception() is not None:
             errors.append(receipt.exception())
             return
@@ -93,8 +96,12 @@ def main():
     if (
         len(decode) != args.offers
         or live.accepted != len(rows)
+        or counters["completed"] != len(rows)
+        or counters["failed"]
+        or counters["cancelled"]
         or live.accepted + live.dropped != args.offers
         or counters["waiting"]
+        or counters["queued_bytes"]
         or counters["peak_queued_bytes"] > cfg.plan["queue"]
         or counters["active_bytes"]
     ):

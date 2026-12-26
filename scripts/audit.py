@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
+import io
 import json
 import re
 import stat
@@ -10,9 +13,15 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = "0.1.0"
+STEM = f"return_map-{VERSION}"
+WHEEL = f"{STEM}-py3-none-any.whl"
+SOURCE = f"{STEM}.tar.gz"
+PREFIX = f"{STEM}.dist-info/"
 PINNED = {
     "docs/station.png": "e440c4efd1e79db0c6977c2b519d1c74c30d8cc395c1e462f4748455aa06d812",
     "src/returnmap/viewer/PublicSans-Regular.woff2": "f3931c3c3ec5301043634ac8f39bcfa7b30d29181864f2fd0c3e6796feacc471",
@@ -141,39 +150,98 @@ def members(path):
         raise ValueError(f"not a source or wheel archive: {path}")
 
 
+def check_metadata(raw, readme):
+    require(not SECRETS.search(raw), "private package metadata")
+    headers, separator, description = raw.partition(b"\n\n")
+    require(separator and description == readme, "description differs from README")
+    meta = BytesParser().parsebytes(headers + separator, headersonly=True)
+    require(not meta.defects and meta.get_payload() == "", "invalid package metadata")
+    required = {
+        "Name": ["return-map"],
+        "Version": [VERSION],
+        "Summary": ["Stream RGB-D and rectified stereo into a paged 3D map"],
+        "Author": ["Return Map contributors"],
+        "Project-URL": ["Repository, https://github.com/nazeeh111/Return-Map"],
+        "License-Expression": ["MIT"],
+        "License-File": ["LICENSE", "NOTICE.md"],
+        "Requires-Python": [">=3.10"],
+        "Description-Content-Type": ["text/markdown"],
+        "Provides-Extra": ["test"],
+        "Requires-Dist": [
+            "numpy<3,>=1.26",
+            "opencv-python-headless<5,>=4.10",
+            "pytest<10,>=8; extra == 'test'",
+        ],
+    }
+    require(meta.get_all("Metadata-Version") in (["2.4"], ["2.5"]), "unsupported metadata version")
+    require(set(meta.keys()) == set(required) | {"Metadata-Version"}, "unrecognized metadata")
+    for name, wanted in required.items():
+        values = [item.replace('"', "'") for item in meta.get_all(name)]
+        require(sorted(values) == sorted(wanted), f"wrong {name} in package metadata")
+
+
+def check_wheel(metadata, entries):
+    required = {"METADATA", "WHEEL", "entry_points.txt", "RECORD"}
+    require(
+        set(metadata) == required, f"missing wheel metadata: {sorted(required - metadata.keys())}"
+    )
+    wheel = BytesParser().parsebytes(metadata["WHEEL"], headersonly=True)
+    require(
+        not wheel.defects
+        and not wheel.get_payload()
+        and set(wheel.keys()) == {"Wheel-Version", "Root-Is-Purelib", "Generator", "Tag"}
+        and wheel.get_all("Wheel-Version") == ["1.0"]
+        and wheel.get_all("Root-Is-Purelib") == ["true"]
+        and wheel.get_all("Tag") == ["py3-none-any"]
+        and len(wheel.get_all("Generator")) == 1
+        and re.fullmatch(r"hatchling [\d.]+", wheel["Generator"]),
+        "unexpected wheel type",
+    )
+    require(
+        metadata["entry_points.txt"].decode().splitlines()
+        == ["[console_scripts]", "return-map = returnmap.cli:main"],
+        "unrecognized entry point",
+    )
+    entries[PREFIX + "RECORD"] = ("", "")
+    for row in csv.reader(io.StringIO(metadata["RECORD"].decode("utf-8")), strict=True):
+        require(
+            len(row) == 3 and entries.pop(row[0], None) == tuple(row[1:]),
+            "invalid RECORD path, size or digest",
+        )
+    require(not entries, "incomplete RECORD")
+
+
 def audit_archive(path, expected):
     wheel = path.suffix == ".whl"
-    seen = set()
-    included = set()
+    require(path.name == (WHEEL if wheel else SOURCE), "unexpected distribution name")
+    seen, included = set(), set()
+    entries, metadata = {}, {}
     for name, raw in members(path):
         validate_name(name)
         require(name not in seen, "duplicate archive member")
         seen.add(name)
         if wheel:
+            if name != PREFIX + "RECORD":
+                digest = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=")
+                entries[name] = ("sha256=" + digest.decode("ascii"), str(len(raw)))
             if name.startswith("returnmap/"):
                 key = "src/" + name
             else:
-                prefix = path.name.split("-py")[0] + ".dist-info/"
-                require(name.startswith(prefix), f"unrecognized wheel path {name}")
-                key = name[len(prefix) :]
+                require(name.startswith(PREFIX), f"unrecognized wheel path {name}")
+                key = name[len(PREFIX) :]
                 if key in {"METADATA", "WHEEL", "entry_points.txt", "RECORD"}:
                     require(not SECRETS.search(raw), f"private data in {name}")
-                    if key == "entry_points.txt":
-                        require(
-                            raw.decode().split()
-                            == ["[console_scripts]", "return-map", "=", "returnmap.cli:main"],
-                            "unrecognized entry point",
-                        )
+                    metadata[key] = raw
                     continue
                 require(
                     key in {"licenses/LICENSE", "licenses/NOTICE.md"},
                     f"unrecognized metadata {key}",
                 )
                 key = key.split("/")[1]
+        elif name == "PKG-INFO":
+            metadata["METADATA"] = raw
+            continue
         else:
-            if name == "PKG-INFO":
-                require(not SECRETS.search(raw), "private data in package metadata")
-                continue
             key = name
         require(key in expected and expected[key] == raw, f"unexpected or changed file {name}")
         included.add(key)
@@ -182,7 +250,11 @@ def audit_archive(path, expected):
         if wheel
         else set(expected)
     )
-    require(need <= included, f"incomplete archive: {sorted(need - included)}")
+    require(need == included, f"incomplete archive: {sorted(need - included)}")
+    require("METADATA" in metadata, "missing package metadata")
+    check_metadata(metadata["METADATA"], expected["README.md"])
+    if wheel:
+        check_wheel(metadata, entries)
     return {"members": len(seen), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 

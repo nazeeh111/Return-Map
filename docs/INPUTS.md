@@ -20,6 +20,8 @@ Here `stamp` is the sensor time, `rgb` is a uint8 array of shape H × W × 3 in 
 
 `Live.stats()` samples the queue under the same lock as admission and dequeue. It reports `waiting`, `peak_waiting`, `queued_bytes`, `peak_queued_bytes`, `active_bytes` and `peak_input_bytes` for the copied sensor arrays. The last value is the largest sum of active and waiting payloads observed at admission. Caller-owned buffers and retained futures are outside those counters. Process RSS includes runtime memory.
 
+An `accepted` submission has a future. Only a successful call to the mapper increments `completed`. This includes a lost pose or a duplicate receipt. A rejected full-queue offer increments `dropped`. A pending cancellation takes effect when the worker dequeues it. After the producer calls `close()`, `completed + failed + cancelled == accepted` and all queued and active sensor bytes should be zero. Inspect individual futures for the cause of a failure.
+
 ## Paired image manifest
 
 The first JSON line is a header. Each next line contains one pair. Paths are relative to the manifest directory and cannot escape it. Intensity and color images can be 8-bit greyscale or three-channel PNG or JPEG. Supply depth as 16-bit unsigned PNG. JPEGs must have a baseline, extended sequential or progressive frame header within the first MiB. Use a positive depth scale in stored units per metre.

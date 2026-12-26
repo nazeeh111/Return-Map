@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 from contextlib import nullcontext
+from importlib.metadata import PackageNotFoundError, version
 from itertools import islice
 from pathlib import Path
 
@@ -23,6 +24,11 @@ def parser():
     p = argparse.ArgumentParser(
         prog="return-map", description="Stream and inspect measured 3D maps"
     )
+    try:
+        build = version("return-map")
+    except PackageNotFoundError:
+        build = "source checkout"
+    p.add_argument("--version", action="version", version=f"%(prog)s {build}")
     commands = p.add_subparsers(dest="action", required=True)
     d = commands.add_parser("demo", help="build a station map and check the cold return and decoy")
     d.add_argument("map", type=Path)

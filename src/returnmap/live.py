@@ -17,6 +17,7 @@ class Live:
         self._jobs = deque()
         self.closed = False
         self.dropped = self.accepted = self.high_water = 0
+        self._completed = self._failed = self._cancelled = 0
         self._queued = self._peak_queued = self._working = self._peak_input = 0
         self.worker = Thread(target=self._run, args=(path, config), name="return-map")
         self.worker.start()
@@ -27,6 +28,9 @@ class Live:
         with self._available:
             return {
                 "accepted": self.accepted,
+                "completed": self._completed,
+                "failed": self._failed,
+                "cancelled": self._cancelled,
                 "dropped": self.dropped,
                 "waiting": len(self._jobs),
                 "peak_waiting": self.high_water,
@@ -53,7 +57,9 @@ class Live:
                         source, arrival, future, evaluate = self._jobs.popleft()
                         self._working = source.nbytes
                         self._queued -= self._working
-                    if future.set_running_or_notify_cancel():
+                    running = future.set_running_or_notify_cancel()
+                    error = None
+                    if running:
                         try:
                             info = engine.process(
                                 source,
@@ -63,26 +69,43 @@ class Live:
                                 evaluate=evaluate,
                             )
                         except Exception as exc:  # noqa: BLE001 - relay per-frame errors to the producer
-                            future.set_exception(exc)
-                        else:
-                            future.set_result(info)
+                            error = exc
                     del source
+                    # Publish the outcome before invoking user callbacks. A callback
+                    # can sample stats, enqueue another frame or request a drain.
                     with self._available:
                         self._working = 0
+                        if not running:
+                            self._cancelled += 1
+                        elif error is None:
+                            self._completed += 1
+                        else:
+                            self._failed += 1
+                    if running:
+                        if error is not None:
+                            future.set_exception(error)
+                        else:
+                            future.set_result(info)
+                    future = error = None
         except BaseException as exc:
             with self._available:
                 self.closed = True
-                pending = self._jobs
-                self._jobs = deque()
+                pending = []
+                if self._working and future and not future.done():
+                    pending.append(future)
+                while self._jobs:
+                    _, _, queued, _ = self._jobs.popleft()
+                    if queued.set_running_or_notify_cancel():
+                        pending.append(queued)
+                    else:
+                        self._cancelled += 1
+                self._failed += len(pending)
                 self._queued = self._working = 0
             if not self.ready.done():
                 self.ready.set_exception(exc)
                 return
-            if future and not future.done():
-                future.set_exception(exc)
-            for _, _, queued, _ in pending:
-                if queued.set_running_or_notify_cancel():
-                    queued.set_exception(exc)
+            for job in pending:
+                job.set_exception(exc)
             raise
 
     def submit(self, frame, *, evaluate=False):

@@ -101,3 +101,14 @@ The inspector separates the accepted pose from the candidate. A rejected page ca
 For long timelines, the overview strip still includes every processed frame. Each small interval records losses, cold returns, evictions and the highest backlog. Detail selection reserves both endpoints, then prioritizes loops, returns, conflicting matches, loss boundaries and evictions. Only up to 4,096 receipts are inspectable in a standard snapshot. Arrow keys step between those frames. The track breaks across a loss even if the frame that went missing was omitted from the sample. Use CSV for the complete trajectory.
 
 Unknown pixels remain transparent outside measured splat footprints. Local filtering around a measured point can cover adjacent pixels. No free-space guarantee follows from an empty patch. The map contains no inferred solid surface across an unseen room. Confidence and disagreement are heuristic diagnostics, not calibrated error probabilities.
+
+
+## Check an interrupted writer
+
+Once the writer has stopped, keep the database and its sibling rollback journal together. From a source checkout with Return Map installed, run the following on a trusted map. Provide the original recording in the interrupted segment's clock and a new private output directory.
+
+```sh
+python scripts/check_restart.py stopped.rmap pairs/journey.jsonl work/restart-check
+```
+
+The check copies the files, attempts a read-only lookup and lets SQLite recover the copy if required. It replays the last durable observation, requires that the map's bytes remain identical, commits the following pair, closes the writer and verifies the new pair is now a duplicate. It needs at least one subsequent pair. This check does not repair media corruption or back up an active writer. For continuing an import use `--resume` as described in the [input guide](INPUTS.md).

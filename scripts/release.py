@@ -8,23 +8,30 @@ import json
 import shutil
 import subprocess
 import zipfile
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import cv2
-from audit import ROOT, SECRETS, audit_archive, checkout, require
+import numpy as np
+from audit import ROOT, SECRETS, SOURCE, VERSION, WHEEL, audit_archive, checkout, require
 from report import render
 from smoke import challenge
 from study import validate
 
-from returnmap import Store
+from returnmap import Frame, Store
+from returnmap.demo import CAMERA, DEMO_CONFIG
+from returnmap.mapper import fingerprint
 from returnmap.view import document, snapshot
 
-VERSION = "0.1.0"
-WHEEL = f"return_map-{VERSION}-py3-none-any.whl"
-SOURCE = f"return_map-{VERSION}.tar.gz"
 DEMO = ("station-pairs.zip", "station.rmap", "station.html", "replay-checks.json")
 ASSETS = (*DEMO, WHEEL, SOURCE, "results.json", "results.html", "LICENSE", "NOTICE.md")
 SENSORS = {"rgbd": "depth", "stereo": "right"}
+# Hash the decoded sensor fingerprints, in acquisition order. The two separately
+# generated station replays at seed 21 agree, regardless of the PNG compressor.
+STATION_SHA256 = {
+    "rgbd": "0f0a3e65a52e9315d9e64a37877b5b5de18f804a83008932205ce180504aa078",
+    "stereo": "9310b9b939046b0478cb1b032056a6b0f7b1390e7cadf417709e05956102fbcb",
+}
 GUIDE = """Return Map generated station recordings
 
 The pairs are synthetic. Each 49-frame journey ends with a dropout, a visually
@@ -100,8 +107,62 @@ def write_demo(work):
     check_demo(package, build)
 
 
+def check_recording(archive, sensor):
+    """Check calibration, timestamps and the full decoded stream, independent of the map."""
+    other = SENSORS[sensor]
+    camera = replace(CAMERA, baseline=0.105 if sensor == "stereo" else 0.0)
+    header, *rows = [
+        json.loads(line) for line in archive.read(sensor + "/journey.jsonl").splitlines()
+    ]
+    require(
+        header == {"format": "return-map/1", "camera": asdict(camera), "depth_scale": 1000.0}
+        and len(rows) == 49,
+        "unexpected example calibration or length",
+    )
+
+    def decode(name, depth=False):
+        raw = archive.read(sensor + "/" + name)
+        require(
+            raw.startswith(b"\x89PNG\r\n\x1a\n")
+            and raw[16:24] == b"\x00\x00\x01@\x00\x00\x00\xf0"
+            and raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"),
+            "invalid example PNG",
+        )
+        pixels = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        shape = (240, 320) if depth else (240, 320, 3)
+        require(
+            pixels is not None
+            and pixels.shape == shape
+            and pixels.dtype == (np.uint16 if depth else np.uint8),
+            "invalid example pixels",
+        )
+        if depth:
+            return pixels.astype(np.float32) / 1000.0
+        return cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB)
+
+    receipts = []
+    stream = hashlib.sha256()
+    for i, row in enumerate(rows):
+        stamp = (i + (i >= 46)) / 10
+        require(
+            row == {"time": stamp, "rgb": f"rgb-{i:04}.png", other: f"{other}-{i:04}.png"}
+            and type(row["time"]) is float,
+            "unexpected example paths or timestamp",
+        )
+        frame = Frame(
+            stamp, camera, decode(row["rgb"]), **{other: decode(row[other], depth=other == "depth")}
+        )
+        key = fingerprint(frame)
+        stream.update(key)
+        receipts.append((i + 1, stamp, key))
+    require(stream.hexdigest() == STATION_SHA256[sensor], "changed example observations")
+    return receipts
+
+
 def check_demo(package, build):
-    report = json.loads((package / "replay-checks.json").read_text())
+    raw = (package / "replay-checks.json").read_bytes()
+    require(not SECRETS.search(raw), "private example metadata")
+    report = json.loads(raw, parse_constant=lambda v: require(False, f"invalid number {v}"))
     require(report["commit"] == build and report["version"] == VERSION, "wrong demo version")
     require([r["sensor"] for r in report["checks"]] == list(SENSORS), "missing sensor result")
     for r in report["checks"]:
@@ -110,7 +171,8 @@ def check_demo(package, build):
             and r["restart"] == "verified"
             and r["evictions"] > 0
             and r["decoy"] == "conflict"
-            and r["decoy_inliers"] >= 14
+            and r["decoy_inliers"] >= DEMO_CONFIG.min_inliers
+            and r["inliers"] >= DEMO_CONFIG.min_inliers
             and r["return_page"] == 1,
             "generated challenge failed",
         )
@@ -125,35 +187,35 @@ def check_demo(package, build):
                 f.file_size <= 1_000_000 and f.external_attr >> 16 == 0o100644,
                 "unsafe example member",
             )
-            data = archive.read(f)
-            if f.filename.endswith(".png"):
-                require(
-                    data.startswith(b"\x89PNG\r\n\x1a\n")
-                    and data[16:24] == b"\x00\x00\x01@\x00\x00\x00\xf0",
-                    "invalid example frame",
-                )
-            else:
-                require(not SECRETS.search(data), "private example metadata")
+            if not f.filename.endswith(".png"):
+                require(not SECRETS.search(archive.read(f)), "private example metadata")
         require(
             archive.read("LICENSE") == (ROOT / "LICENSE").read_bytes()
             and archive.read("README.txt") == GUIDE.encode(),
             "incomplete notices",
         )
-        for key, other in SENSORS.items():
-            header, *rows = [
-                json.loads(line) for line in archive.read(key + "/journey.jsonl").splitlines()
-            ]
-            require(header["format"] == "return-map/1" and len(rows) == 49, "bad example length")
-            for i, r in enumerate(rows):
-                require(
-                    r["rgb"] == f"rgb-{i:04}.png" and r[other] == f"{other}-{i:04}.png",
-                    "unexpected sensor path",
-                )
+        receipts = check_recording(archive, "rgbd")
+        check_recording(archive, "stereo")
     # These files were produced by the challenge. Never run this verifier on untrusted maps.
     with Store(package / "station.rmap", readonly=True) as db:
         require(db.check()["frames"] == 49, "incomplete sample map")
+        require(
+            db.cfg == DEMO_CONFIG
+            and db.db.execute("SELECT id,stamp,digest FROM events ORDER BY id").fetchall()
+            == receipts,
+            "packaged pairs and stored receipts differ",
+        )
         rows = list(db.trajectory())
         wrong, good = rows[-2:]
+        rgbd = report["checks"][0]
+        require(
+            wrong["evidence"]["inliers"] == rgbd["decoy_inliers"]
+            and wrong["evidence"]["conflict"] == rgbd["decoy_depth_conflict"]
+            and good["inliers"] == rgbd["inliers"]
+            and good["fidelity"] == rgbd["fidelity"]
+            and sum(bool(r["evicted"]) for r in rows) == rgbd["evictions"],
+            "wrong RGB-D receipt summary",
+        )
         require(
             wrong["pose"] is None
             and wrong["reason"] == "conflict"

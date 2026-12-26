@@ -10,6 +10,7 @@ Download every named asset to a new directory, excluding GitHub's automatic sour
 gh release download v0.1.0 --repo nazeeh111/Return-Map --dir work/download
 (cd work/download && shasum -a 256 -c SHA256SUMS)
 python -m pip install work/download/*.whl
+return-map --version
 python scripts/release.py verify work/download
 ```
 
@@ -32,6 +33,8 @@ python scripts/release.py assemble work/example/demo dist work/assets
 node tests/report.cjs work/assets/results.html
 python scripts/release.py verify work/assets
 ```
+
+The archive audit checks the CLI entry point, dependency and license declarations, package name, version, wheel tag, source description and every entry in the wheel's `RECORD`. It expects Hatchling metadata version 2.4 or 2.5. The publisher used Hatchling 1.33.0. The station verifier checks acquisition times, calibration and a SHA-256 digest over all decoded observation fingerprints for each sensor. It compares every RGB-D pair with the corresponding receipt in the exported map. The example pins come from the seed-21 generator using NumPy 2.5.2 and OpenCV 4.12.0 on little-endian arm64. A different drawing implementation can produce different pixels. Verify the downloaded pairs before regenerating them.
 
 The optional SPZ integration test is skipped unless you add `--spz-lib PATH` and explicitly name the `tests` directory. The JavaScript tests check the software rasterizer and control behavior with a canvas sink. They do not test a browser's layout. The procedural demo must pass for both registered depth and stereo, including the decoy and a cold restart. The test that kills a writer uses a disposable database.
 
