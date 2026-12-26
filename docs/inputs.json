@@ -1,0 +1,34 @@
+{
+  "tum": {
+    "route": "tum",
+    "input_files": 1447,
+    "input_bytes": 439798474,
+    "input_sha256": "b70a098eb1d7bf4536903aa4fee3f5f8feb3351fc1e8587bb78da8a004dc582a",
+    "reference_sha256": "013296acadde7744afa2432d73d47b12e4462fc2a6f3342a5345e85a176fe989",
+    "frames": 721
+  },
+  "karlsruhe": {
+    "route": "karlsruhe",
+    "input_files": 747,
+    "input_bytes": 198079893,
+    "input_sha256": "c1f26c3431cd1070bcd6303f10b4e4bf8710c9c74249f0fe2bdc7d0f22dfb29c",
+    "reference_sha256": "c124944e2a0e4b2911b3b449a017ab078921c220a21eedee13c0a3cdf8269493",
+    "frames": 373
+  },
+  "lounge": {
+    "route": "lounge",
+    "input_files": 6000,
+    "input_bytes": 1850348224,
+    "input_sha256": "ea7ef7115a608313571ccb2bb72bbb7bbd1782cc5418c9cfa0cc59b6cb4ed3b7",
+    "reference_sha256": "45010f2147e9bf13b7483441e5dbe157748fd655157ff8e814119ca82cfb725d",
+    "frames": 3000
+  },
+  "kitti": {
+    "route": "kitti",
+    "input_files": 3184,
+    "input_bytes": 845682473,
+    "input_sha256": "db90e877f2cab2a1ba37595c010063fe88189cbe417b2475640e07afc1df6196",
+    "reference_sha256": "e29c10964d558536e225e052f386723a515ad574b6ce14b91a86c94e5ad94014",
+    "frames": 1591
+  }
+}

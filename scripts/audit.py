@@ -1,0 +1,185 @@
+"""Check staged sources and release archives against the distribution inventory."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+PINNED = {
+    "src/returnmap/viewer/PublicSans-Regular.woff2": "f3931c3c3ec5301043634ac8f39bcfa7b30d29181864f2fd0c3e6796feacc471",
+    "src/returnmap/viewer/PublicSans-SemiBold.woff2": "f99ffc265cc790e0f058a9f430a465c88996008327abb0f8561cb713add40d73",
+    "src/returnmap/viewer/OFL.txt": "157a9e77f7580246e97c769490e2e977ae94399f9d30f4556015c41fe8c28bac",
+    "src/returnmap/appearance.py": "2fa102a063c5a0b725832184587e4d541d146f81345101770317d5b9c3d2d1ce",
+    "src/returnmap/viewer/raster.js": "3320f21940bd3e6a62f7c812413d393bc5965bd0dd1566a13c86e25ef5ba3270",
+}
+TOP = {".gitattributes", ".gitignore", "LICENSE", "NOTICE.md", "README.md", "pyproject.toml"}
+EXTENSIONS = {
+    "src": {".py", ".js", ".css", ".html"},
+    "docs": {".md", ".json"},
+    "tests": {".py", ".cjs"},
+    "examples": {".py", ".cjs"},
+    "scripts": {".py", ".cc"},
+}
+SECRETS = re.compile(
+    rb"(?i)(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16}|/(?:Users|home)/[^/\s]+/|https?://[^/\s]+:[^/\s]+@)"
+)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def validate_name(name):
+    path = PurePosixPath(name)
+    require(
+        not path.is_absolute()
+        and ".." not in path.parts
+        and "\\" not in name
+        and path.as_posix() == name
+        and path.parts,
+        f"unsafe path {name}",
+    )
+    return path
+
+
+def source(name, raw):
+    path = validate_name(name)
+    allowed = path.suffix in EXTENSIONS.get(path.parts[0], set())
+    require(
+        name in TOP or name in PINNED or name == "scripts/orb2/CMakeLists.txt" or allowed,
+        f"unreviewed member {name}",
+    )
+    if name in PINNED:
+        require(
+            hashlib.sha256(raw).hexdigest() == PINNED[name],
+            f"recheck provenance and license for {name}",
+        )
+    if path.suffix == ".woff2":
+        return
+    raw.decode("utf-8")
+    require(not SECRETS.search(raw), f"possible private data in {name}")
+    require(b"\x00" not in raw, f"unexpected binary {name}")
+    if name.startswith("src/"):
+        require(
+            not re.search(
+                rb"(?i)(cuda_rasterizer|diff.gaussian.raster|graphdeco|\bimport torch\b)", raw
+            ),
+            f"unexpected renderer dependency in {name}",
+        )
+
+
+def checkout():
+    # Read only tracked, staged names. Do not crawl recordings or local environments.
+    index = subprocess.check_output(["git", "ls-files", "-z", "--stage"], cwd=ROOT)
+    subprocess.run(["git", "diff", "--quiet"], cwd=ROOT, check=True)
+    files = {}
+    for item in index.rstrip(b"\0").split(b"\0"):
+        metadata, filename = item.split(b"\t", 1)
+        mode, _, stage = metadata.split()
+        name = filename.decode()
+        validate_name(name)
+        require(mode in (b"100644", b"100755") and stage == b"0", f"not a regular file {name}")
+        path = ROOT / name
+        require(not path.is_symlink(), f"symlink {name}")
+        raw = path.read_bytes()
+        source(name, raw)
+        files[name] = raw
+    require(TOP | set(PINNED) <= set(files), "missing required source, renderer, font or license")
+    require(
+        b"MIT License" in files["LICENSE"]
+        and b"SIL OPEN FONT LICENSE" in files["src/returnmap/viewer/OFL.txt"],
+        "missing license text",
+    )
+    for part in (b"appearance.py", b"raster.js", b"Public Sans", b"ORB-SLAM2", b"DiskChunGS"):
+        require(part in files["NOTICE.md"], f"missing notice for {part!r}")
+    return files
+
+
+def members(path):
+    if path.suffix == ".whl":
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                require(
+                    not stat.S_ISLNK(info.external_attr >> 16) and info.file_size < 5_000_000,
+                    f"unsafe wheel member {info.filename}",
+                )
+                yield info.filename, z.read(info)
+    elif path.name.endswith(".tar.gz"):
+        with tarfile.open(path, "r:gz") as tar:
+            for info in tar:
+                name = validate_name(info.name)
+                require(
+                    info.isfile() and info.size < 5_000_000 and name.parts[0] == path.name[:-7],
+                    f"unsafe sdist member {info.name}",
+                )
+                yield "/".join(name.parts[1:]), tar.extractfile(info).read()
+    else:
+        raise ValueError(f"not a source or wheel archive: {path}")
+
+
+def audit_archive(path, expected):
+    wheel = path.suffix == ".whl"
+    seen = set()
+    included = set()
+    for name, raw in members(path):
+        validate_name(name)
+        require(name not in seen, "duplicate archive member")
+        seen.add(name)
+        if wheel:
+            if name.startswith("returnmap/"):
+                key = "src/" + name
+            else:
+                prefix = path.name.split("-py")[0] + ".dist-info/"
+                require(name.startswith(prefix), f"unrecognized wheel path {name}")
+                key = name[len(prefix) :]
+                if key in {"METADATA", "WHEEL", "entry_points.txt", "RECORD"}:
+                    require(not SECRETS.search(raw), f"private data in {name}")
+                    if key == "entry_points.txt":
+                        require(
+                            raw.decode().split()
+                            == ["[console_scripts]", "return-map", "=", "returnmap.cli:main"],
+                            "unrecognized entry point",
+                        )
+                    continue
+                require(
+                    key in {"licenses/LICENSE", "licenses/NOTICE.md"},
+                    f"unrecognized metadata {key}",
+                )
+                key = key.split("/")[1]
+        else:
+            if name == "PKG-INFO":
+                require(not SECRETS.search(raw), "private data in package metadata")
+                continue
+            key = name
+        require(key in expected and expected[key] == raw, f"unexpected or changed file {name}")
+        included.add(key)
+    need = (
+        {k for k in expected if k.startswith("src/") or k in {"LICENSE", "NOTICE.md"}}
+        if wheel
+        else set(expected)
+    )
+    require(need <= included, f"incomplete archive: {sorted(need - included)}")
+    return {"members": len(seen), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def main():
+    files = checkout()
+    report = {
+        "reviewed": len(files),
+        "renderer_and_font_pins": len(PINNED),
+        "archives": {Path(name).name: audit_archive(Path(name), files) for name in sys.argv[1:]},
+    }
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

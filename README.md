@@ -1,0 +1,75 @@
+# Return Map
+
+Stream registered RGB-D or rectified stereo into a 3D map, evict detailed pages from RAM, and check whether the camera has returned. The engine runs locally on a CPU. The offline viewer shows the camera path, measured surfaces and gaps, rejected matches, queue pressure and corrections.
+
+Return Map began as SceneMemory. This is a research implementation for recorded input. It can lose tracking, accept a wrong place, and accumulate drift. It does not guarantee a deadline, a process memory ceiling, or safe navigation.
+
+## Try an eviction and return
+
+Use Python 3.10 or later. From the repository root, install into a fresh environment. The commands below use a POSIX shell.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+return-map demo station.rmap --html station.html
+return-map check station.rmap
+```
+
+Open `station.html` locally. Select **Next loss** to inspect the depth dropout and the following lookalike, then **Next return** to inspect the verified camera. The point cloud shows final corrected geometry. Scrubbing selects the historical pose and its input coverage. Blank regions have no displayed measurement. Use the coverage mask to tell a sensor gap from preview subsampling.
+
+The demo generates a station walk, limits the cache to two pages, and asks for a match after leaving the kiosk behind. A passing run must evict the starting page, withhold a pose at the lookalike, recover the original page from a different viewpoint and locate it again after closing the writer. It exits nonzero if a check fails. It uses no downloaded scenes. Add `--stereo` to exercise a rectified pair and a lookalike with different disparity.
+
+## Bring a recording
+
+```sh
+return-map record-demo pairs --stereo --challenge
+return-map replay pairs/journey.jsonl stereo.rmap --log timings.jsonl --render-every 6
+return-map locate stereo.rmap pairs/journey.jsonl
+return-map export stereo.rmap stereo.html
+return-map export stereo.rmap route.csv
+return-map export stereo.rmap geometry.ply
+return-map export stereo.rmap portable.rmap
+```
+
+Use `return-map replay PATH MAP` with a KITTI greyscale sequence, TUM RGB-D folder, Stanford Lounge, Karlsruhe drive or a [calibrated PNG manifest](docs/INPUTS.md). Without `--hz` the importer processes all selected frames sequentially. Add `--hz 10` for a fixed-rate test with a finite queue and counted drops. For long imports use `--resume` with the same recording. Use `--segment` when a new clock and lost motion prior are intentional. Output paths must be new.
+
+## Live API
+
+```python
+from returnmap import Live, frames
+
+with Live("stream.rmap") as engine:
+    for frame in frames("pairs/journey.jsonl"):
+        receipt = engine.submit(frame)
+        if receipt is None:
+            print("Queue full", engine.dropped)
+        else:
+            print(receipt.result()["status"])
+```
+
+The example waits on every result. [Asynchronous ingestion](examples/live.py) keeps a bounded list of futures and checks for drops. Producers can supply `Frame` objects directly. `Mapper.process` is the synchronous entry point.
+
+## How it works
+
+* The tracker uses optical flow, ORB anchors and robust metric PnP. A separate depth grid checks candidate geometry. Ambiguity and contradictory range evidence can prevent a return.
+* Each page stores isotropic Gaussian samples at two scales in local coordinates. Sparse observations can survive eviction of detailed appearance. A verified loop can update pose rows, including intervening pages, without reading their geometry. Notes and trajectory entries use the same transforms.
+* SQLite commits each observation and receipt together. A retry of the last identical observation returns that receipt. A conflicting observation at the same time is rejected.
+* [Resource accounting and failure modes](docs/ENGINE.md) explain working reservations, peak resident memory, pressure levels, persistence and the limits of the display.
+
+## Evaluation and development
+
+[Evaluation protocol](docs/PROTOCOL.md) · [Reproduction and reference systems](docs/BENCHMARKS.md) · [Distribution and licenses](NOTICE.md)
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest
+node --test tests/viewer.cjs
+python scripts/audit.py
+```
+
+Use Node 22 or later for the standalone renderer tests. No Node runtime is needed to use the offline HTML. For an issue, include the version, calibration, input dimensions, policy and a small shareable reproducer. Keep private maps, descriptors and sensor traces out of public issues.
+
+## License
+
+The original engine and viewer are MIT licensed. The offline viewer includes Public Sans under SIL OFL 1.1. External recordings, mapping systems, pretrained weights and their third-party rasterizers are excluded. See [NOTICE.md](NOTICE.md).

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.woff2 binary
+# Keep the upstream font license byte-identical, including its original line endings.
+src/returnmap/viewer/OFL.txt -text -whitespace

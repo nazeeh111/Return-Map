@@ -1,0 +1,253 @@
+"""Read references only after timed runs. Score online and corrected poses separately."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from returnmap import Store
+from returnmap.geometry import angle, inverse
+
+
+def quaternion(x, y, z, w):
+    x, y, z, w = np.array([x, y, z, w]) / np.linalg.norm([x, y, z, w])
+    return [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]
+
+
+def reference(route, path, rows):
+    poses = {}
+    if route == "lounge":
+        with path.open() as src:
+            for header in src:
+                index = int(header.split()[2]) - 1
+                poses[index] = np.array([next(src).split() for _ in range(4)], float)
+    elif route == "kitti":
+        for i, mat in enumerate(np.loadtxt(path).reshape(-1, 3, 4)):
+            poses[i] = np.vstack([mat, [0.0, 0.0, 0.0, 1.0]])
+    elif route == "tum":
+        table = np.loadtxt(path)
+        for row in rows:
+            if "time" not in row:
+                continue
+            t = row["time"]
+            i = int(np.argmin(abs(table[:, 0] - t)))
+            if abs(table[i, 0] - t) > 0.03:
+                continue
+            m = np.eye(4)
+            m[:3, :3] = quaternion(*table[i, 4:8])
+            m[:3, 3] = table[i, 1:4]
+            poses[row["input"]] = m
+    elif route == "karlsruhe":
+        # Approximate navigation positions, no camera attitude or lever-arm calibration.
+        for i, entry in enumerate(np.loadtxt(path)):
+            m = np.eye(4)
+            m[:3, 3] = entry[4:7]
+            poses[i] = m
+    else:
+        raise ValueError("unknown route")
+    return poses
+
+
+def align_rmse(estimated, reference):
+    """Rigid alignment only. No scale or time offset fitting."""
+    if len(estimated) < 3:
+        return None
+    x, y = np.asarray(estimated), np.asarray(reference)
+    x = x - x.mean(axis=0)
+    y = y - y.mean(axis=0)
+    u, _, vt = np.linalg.svd(x.T @ y)
+    sign = -1 if np.linalg.det(u @ vt) < 0 else 1
+    rot = u @ np.diag([1.0, 1.0, sign]) @ vt
+    return float(np.sqrt(np.mean(np.sum((x @ rot - y) ** 2, axis=1))))
+
+
+def stats(values):
+    items = [float(v) for v in values if v is not None]
+    if not items:
+        return None
+    summary = {"n": len(items), "mean": float(np.mean(items)), "max": max(items)}
+    for q in (50, 95, 99):
+        summary[f"p{q}"] = float(np.percentile(items, q))
+    return summary
+
+
+def pose_error(estimated, gt):
+    d = inverse(gt) @ np.asarray(estimated)
+    return float(np.linalg.norm(d[:3, 3])), float(np.degrees(angle(d)))
+
+
+def full_route(meta, trace, expected):
+    if (
+        meta["identity"]["route"] != expected["route"]
+        or meta["identity"]["input_sha256"] != expected["input_sha256"]
+    ):
+        raise ValueError("route or sensor bytes differ from the pinned recording")
+    return (
+        meta["start"] == 0
+        and meta["stride"] == 1
+        and len(trace) == expected["frames"]
+        and trace[-1]["input"] == expected["frames"] - 1
+    )
+
+
+def evaluate(directory, route, poses):
+    meta = json.loads((directory / "run.json").read_text())
+    trace = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
+    expected = json.loads(
+        (Path(__file__).resolve().parents[1] / "docs" / "inputs.json").read_text()
+    )[route]
+    if hashlib.sha256(poses.read_bytes()).hexdigest() != expected["reference_sha256"]:
+        raise ValueError("reference bytes differ from the pinned recording")
+    ref = reference(route, poses, trace)
+    trace.sort(key=lambda r: r["input"])
+    if not trace or any(
+        r["input"] != meta["start"] + i * meta["stride"] for i, r in enumerate(trace)
+    ):
+        raise ValueError("missing or duplicate input offers")
+    whole = full_route(meta, trace, expected)
+    active = [r for r in trace if r["status"] != "dropped"]
+    tracked = [r for r in active if r["pose"]]
+    valid = [r for r in tracked if r["input"] in ref]
+    if not active:
+        raise ValueError("no samples processed")
+    limit = meta["config"]["latency_ms"]
+    n = len(trace)
+    gap = longest = 0
+    for r in trace:
+        gap = 0 if r.get("pose") else gap + 1
+        longest = max(gap, longest)
+    gt = [ref[r["input"]][:3, 3] for r in valid]
+    online = [np.array(r["pose"])[:3, 3] for r in valid]
+    metrics = {
+        "offered": n,
+        "processed": len(active),
+        "dropped": n - len(active),
+        "tracked": len(tracked),
+        "lost": len(active) - len(tracked),
+        "max_gap_frames": longest,
+        "end_tracked": bool(trace[-1].get("pose")),
+        "entire_route": whole,
+        "completed": bool(
+            whole and len(tracked) / n >= 0.9 and longest <= 0.05 * n and trace[-1].get("pose")
+        ),
+        "pose_fraction": len(tracked) / n,
+        "scored_poses": len(valid),
+        "online_ate_m": align_rmse(online, gt),
+        "latency_ms": stats(r["latency_ms"] for r in active),
+        "queue_wait_ms": stats(r["wait_ms"] for r in active),
+        "peak_waiting": max(r["backlog"] for r in trace),
+        "over_deadline": sum(r["latency_ms"] > limit for r in active),
+        "peak_rss_bytes": meta["result"]["peak_rss_bytes"],
+        "map_bytes": meta["result"]["disk_bytes"],
+        "on_time_pose_fraction": sum(r["latency_ms"] <= limit for r in tracked) / n,
+        "per_offer_misses": 1 - sum(r["latency_ms"] <= limit for r in active) / n,
+    }
+    if meta["method"] == "orb2":
+        # External system does not expose comparable dense, paging or correction telemetry.
+        return dict(meta, route=route, metrics=metrics)
+    with Store(directory / "map.rmap", readonly=True) as store:
+        history = {r["frame"]: r["pose"] for r in store.trajectory()}
+        if len(history) != len(active):
+            raise ValueError("trace and map disagree")
+        corrected = [np.array(history[r["frame"]])[:3, 3] for r in valid]
+        metrics["corrected_ate_m"] = align_rmse(corrected, gt)
+        metrics.update(store.check())
+        metrics["retained_anchor_bytes"] = (
+            store.scalar("SELECT sum(length(anchors)) FROM landmarks") or 0
+        )
+        metrics["appearance_disk_bytes"] = (
+            store.scalar("SELECT sum(length(data)) FROM appearance") or 0
+        )
+    origin = {}
+    evicted = set()
+    cold = verified = unscorable = 0
+    before, after = [], []
+    for row in active:
+        if row["created"]:
+            origin[row["created"]] = row["input"]
+        if row["evicted"]:
+            evicted.add(row["evicted"])
+        target = row["candidate"]
+        if not target or not row["cold"]:
+            continue
+        if target not in evicted:
+            raise ValueError("cold return without observed eviction")
+        cold += 1
+        if row["input"] not in ref or origin[target] not in ref or route == "karlsruhe":
+            unscorable += 1
+            continue
+        relative = inverse(ref[origin[target]]) @ ref[row["input"]]
+        t, a = pose_error(row["match_local"], relative)
+        verified += int(t <= (3 if route == "kitti" else 0.25) and a <= 12)
+        if row["correction"]:
+            before.append(pose_error(row["correction"]["before_local"], relative)[0])
+            after.append(t)
+    metrics.update(
+        cold_accepted=cold,
+        cold_correct=verified,
+        cold_unscored=unscorable,
+        cold_wrong=cold - verified - unscorable,
+        loop_before_m=stats(before),
+        loop_after_m=stats(after),
+        cold_latency_ms=stats(r["latency_ms"] for r in active if r["cold"]),
+        conflicts=sum(r["conflicts"] for r in active),
+        candidate_refusals=sum(bool(r.get("candidate_rejected")) for r in active),
+        pressure_frames=sum(r["pressure"] > 0 for r in active),
+        peak_resident_pages=max(r["resident_pages"] for r in active),
+        growth_bytes_per_offer=metrics["map_bytes"] / n,
+    )
+    for key in (
+        "cpu_ms",
+        "preprocessing_ms",
+        "tracking_ms",
+        "optimization_ms",
+        "page_io_ms",
+        "commit_ms",
+        "decode_ms",
+    ):
+        metrics[key] = stats(r[key] for r in active)
+    metrics["render_ms"] = stats(r["render_ms"] for r in active if r["fidelity"])
+    for key in ("psnr_db", "depth_rmse_m", "coverage"):
+        metrics[key] = stats(r["fidelity"][key] for r in active if r["fidelity"])
+        metrics["cold_" + key] = stats(
+            r["fidelity"][key] for r in active if r["fidelity"] and r["cold"]
+        )
+    return dict(meta, route=route, metrics=metrics)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("route", choices=("tum", "karlsruhe", "lounge", "kitti"))
+    p.add_argument("reference", type=Path)
+    p.add_argument("runs", type=Path, nargs="+")
+    p.add_argument("--output", type=Path)
+    args = p.parse_args()
+    results = [evaluate(directory, args.route, args.reference) for directory in args.runs]
+    if (
+        len(
+            {
+                (r["hz"], r["start"], r["stride"], r["limit"], r["metrics"]["offered"])
+                for r in results
+            }
+        )
+        != 1
+    ):
+        raise ValueError("unmatched input schedules")
+    text = json.dumps(results, indent=2, allow_nan=False) + "\n"
+    if args.output:
+        with args.output.open("x") as out:
+            out.write(text)
+    else:
+        print(text)
+
+
+if __name__ == "__main__":
+    main()

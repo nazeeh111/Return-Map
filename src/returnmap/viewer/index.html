@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; img-src data:">
+<title>Return Map</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V9l10-5 12 6v12l-6 3M12 23V13l4-2 5 2v5l-9 5 5 4"/><path d="m5 26 3-2" stroke="#74b9ff"/></svg>
+  <h1>Return Map</h1><span id="name"></span>
+  <span class="spacer"></span><span id="scope">Map snapshot</span>
+  <button id="help" aria-label="How to inspect this map" title="About this view">?</button>
+</header>
+<nav aria-label="Perspective">
+  <button data-view="orbit" title="Orbit" aria-label="Orbit" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5m-9 5L3 7m9 5v10"/></svg><span>Orbit</span></button>
+  <button data-view="plan" title="Top view" aria-label="Top view" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg><span>Top</span></button>
+  <button data-view="camera" title="Selected camera" aria-label="Selected camera" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg><span>Camera</span></button>
+  <div class="separator"></div>
+  <button id="fit" title="Reset view" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><circle cx="12" cy="12" r="3"/></svg><span>Reset</span></button>
+  <button id="closer" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span>In</span></button>
+  <button id="farther" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span>Out</span></button>
+</nav>
+<main>
+  <section class="scene" aria-label="3D map">
+    <div class="tools">
+      <div class="modes" role="group" aria-label="Map layer">
+        <button data-layer="rgb" aria-pressed="true">Appearance</button>
+        <button data-layer="coverage" aria-pressed="false">Coverage</button>
+        <button data-layer="uncertainty" aria-pressed="false">Uncertainty</button>
+        <button data-layer="conflict" aria-pressed="false">Conflicts</button>
+      </div>
+      <span class="spacer"></span>
+      <label><input type="checkbox" id="path" checked>Trajectory</label>
+      <label><input type="checkbox" id="notes" checked>Notes</label>
+    </div>
+    <div class="stage">
+      <canvas id="map" tabindex="0" role="img" aria-label="3D reconstruction. Drag to orbit or use arrow keys. Shift and drag to pan."></canvas>
+      <div id="empty" role="status">Waiting for a map</div>
+      <div id="key"></div>
+      <div id="scale"></div>
+    </div>
+    <div class="context"><span id="shown">No samples</span><span class="spacer"></span><span id="cameraName"></span></div>
+  </section>
+  <section class="journey" aria-label="Journey">
+    <div class="row">
+      <h2>Journey</h2><span id="time">—</span>
+      <span class="spacer"></span>
+      <button class="jump" id="lost">Next loss</button><button class="jump" id="return">Next return</button>
+    </div>
+    <div class="transport">
+      <button id="play" title="Play or pause" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playSymbol" d="M6 4v16l13-8z"/></svg></button>
+      <div class="timeline"><canvas id="strip"></canvas><input type="range" id="scrub" min="0" max="0" value="0" aria-label="Select frame"></div>
+      <output id="counter" for="scrub">—</output>
+    </div>
+    <div class="row legend"><span><i class="normal"></i>Tracked</span><span><i class="cold"></i>Cold return</span><span><i class="loss"></i>Lost</span><span><i class="evict"></i>Eviction</span><span class="spacer"></span><span id="sampling"></span></div>
+  </section>
+  <aside>
+    <section>
+      <div class="row"><h2 id="selected">Frame</h2><span class="spacer"></span><span id="page">—</span></div>
+      <div id="status" role="status">Awaiting input</div><div id="detail">No frame selected.</div>
+      <dl id="pose"></dl>
+      <div class="coverage">
+        <canvas id="mask" width="128" height="96" role="img" aria-label="Sampled depth support"></canvas>
+        <div><small>Valid input depth</small><strong id="valid">—</strong><small>Blank is unmeasured</small></div>
+      </div>
+    </section>
+    <section class="resources">
+      <h2>Workload</h2>
+      <dl id="workload"></dl>
+      <div class="row"><small>Backlog in frames</small><span class="spacer"></span><small id="maxQueue"></small></div>
+      <canvas id="queue" height="46" role="img" aria-label="Queue depth history"></canvas>
+      <div class="row"><small id="first"></small><span class="spacer"></span><small id="last"></small></div>
+    </section>
+    <section><h2>Map storage</h2><dl id="storage"></dl></section>
+  </aside>
+</main>
+<dialog>
+  <form method="dialog"><button>Close</button></form><h2>Inspect a return</h2>
+  <p>This offline snapshot shows the final, corrected map. The scrubber selects a historical camera and its measurements. It does not undo later observations.</p>
+  <p>Drag to orbit, shift-drag to pan or scroll to zoom. Use the camera view to project the map into the selected frame. The path breaks at tracking loss and segment boundaries.</p>
+  <p>Coverage counts observations per Gaussian. Uncertainty uses support and contradictory depths. The frame score also uses inlier count and reprojection error. None of these scores is a calibrated probability.</p>
+  <p>Blank space has no displayed sample. Occlusions and preview subsampling can also make gaps. The small mask shows sampled valid input depth. Its percentage uses all working pixels.</p>
+  <p>Times in the inspector cover work through map updates, before the final database commit. The replay report includes decoding, waiting and commit time. Reload a served view to see new commits.</p>
+  <p id="budget"></p><details><summary>Public Sans license</summary><pre>@@OFL@@</pre></details>
+</dialog>
+<noscript>Open this snapshot with JavaScript enabled, or export the trajectory as CSV and geometry as PLY.</noscript>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>@@JS@@</script>
+</body></html>

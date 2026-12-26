@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "return-map"
+version = "0.1.0"
+description = "Stream RGB-D and rectified stereo into a paged 3D map"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+authors = [{name = "Return Map contributors"}]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26,<3", "opencv-python-headless>=4.10,<5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+return-map = "returnmap.cli:main"
+
+[project.urls]
+Repository = "https://github.com/nazeeh111/Return-Map"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/returnmap"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/.gitattributes", "/.gitignore", "/src", "/tests", "/examples", "/docs", "/scripts", "/README.md", "/LICENSE", "/NOTICE.md", "/pyproject.toml"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

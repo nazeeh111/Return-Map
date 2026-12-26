@@ -1,0 +1,263 @@
+"""Causal RGB-D / stereo front end. Only pixel observations cross this boundary."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .geometry import angle, inverse, project, transform
+from .model import ANCHOR, Camera, Config, Frame
+
+GRID = (32, 24)
+SIGNATURE = (16, 12)
+PROBE = np.dtype([("z", "<f4"), ("grey", "u1")])
+
+
+@dataclass
+class Observation:
+    camera: Camera
+    rgb: np.ndarray
+    grey: np.ndarray
+    depth: np.ndarray
+    uv: np.ndarray
+    features: np.ndarray
+    responses: np.ndarray
+    signature: np.ndarray
+    probe: np.ndarray
+
+    @property
+    def nbytes(self):
+        return sum(x.nbytes for x in vars(self).values() if isinstance(x, np.ndarray))
+
+
+@dataclass
+class Estimate:
+    # Current camera in the reference camera's coordinate system.
+    pose: np.ndarray
+    inliers: int
+    tried: int
+    median_px: float
+    conflict: float = 0.0
+    overlap: float = 0.0
+    support: float = 0.0
+
+    @property
+    def score(self):
+        return (
+            self.inliers * (1 - self.conflict) * (0.5 + self.support) / (1 + self.median_px * 0.25)
+        )
+
+
+def grey(rgb):
+    return rgb if rgb.ndim == 2 else cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+
+def stereo_depth(left, right, camera):
+    """Positive disparity on a rectified pair, in the working camera's pixel units."""
+    n = max(16, min(96, (camera.width // 48) * 16))
+    match = cv2.StereoSGBM_create(
+        minDisparity=0,
+        numDisparities=n,
+        blockSize=5,
+        P1=8 * 25,
+        P2=32 * 25,
+        uniquenessRatio=9,
+        speckleWindowSize=50,
+        speckleRange=2,
+        disp12MaxDiff=1,
+        preFilterCap=31,
+        mode=cv2.STEREO_SGBM_MODE_SGBM,
+    )
+    d = match.compute(left, right).astype(np.float32) / 16
+    return np.divide(camera.fx * camera.baseline, d, out=np.zeros_like(d), where=d >= 1.0)
+
+
+def observe(frame: Frame, cfg: Config):
+    frame.validate(cfg.input_pixels)
+    cam = frame.camera
+    factor = min(cfg.width / cam.width, cfg.height / cam.height, 1.0)
+    size = round(cam.width * factor), round(cam.height * factor)
+    camera = cam.resized(*size)
+    color = cv2.resize(frame.rgb, size, interpolation=cv2.INTER_AREA)
+    mono = grey(color)
+    if frame.right is not None:
+        right = cv2.resize(grey(frame.right), size, interpolation=cv2.INTER_AREA)
+        depth = stereo_depth(mono, right, camera)
+    else:
+        depth = cv2.resize(frame.depth, size, interpolation=cv2.INTER_NEAREST_EXACT)
+    good = np.isfinite(depth) & (depth > cfg.near) & (depth < cfg.far)
+    depth[~good] = 0
+    if color.ndim == 2:
+        color = cv2.cvtColor(color, cv2.COLOR_GRAY2RGB)
+    extractor = cv2.ORB_create(
+        nfeatures=cfg.features, fastThreshold=9, edgeThreshold=16, patchSize=31, nlevels=6
+    )
+    keys, desc = extractor.detectAndCompute(mono, good.astype(np.uint8) * 255)
+    uv = np.array([p.pt for p in keys], np.float32).reshape((-1, 2))
+    response = np.array([p.response for p in keys], np.float32)
+    x, y = np.rint(uv).astype(int).T
+    valid = depth[y, x] > 0
+    feat = np.empty(valid.sum(), ANCHOR)
+    if len(feat):
+        feat["desc"] = desc[valid]
+        feat["xyz"] = camera.unproject(uv[valid], depth[y[valid], x[valid]])
+    tiny = cv2.resize(mono, SIGNATURE, interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
+    tiny -= tiny.mean()
+    tiny /= max(1.0, np.linalg.norm(tiny))
+    probe = np.empty(GRID[::-1], PROBE)
+    probe["z"] = cv2.resize(depth, GRID, interpolation=cv2.INTER_NEAREST_EXACT)
+    probe["grey"] = cv2.resize(mono, GRID, interpolation=cv2.INTER_AREA)
+    return Observation(camera, color, mono, depth, uv[valid], feat, response[valid], tiny, probe)
+
+
+def choose_anchors(obs, cfg, rivals=()):
+    """Use equal slots per policy. Penalize descriptors repeated in earlier rival views."""
+    feat = obs.features
+    if len(feat) <= cfg.anchors:
+        return feat.copy()
+    order = np.argsort(-obs.responses, kind="stable")
+    if cfg.policy == "paging":
+        return feat[order[: cfg.anchors]]
+    quality = np.empty(len(order), np.float32)
+    quality[order] = np.linspace(1, 0, len(order))
+    if cfg.policy == "distinct":
+        distances = np.full(len(feat), 100.0, np.float32)
+        for other in rivals:
+            if len(other):
+                matches = cv2.BFMatcher(cv2.NORM_HAMMING).match(feat["desc"], other["desc"])
+                for m in matches:
+                    distances[m.queryIdx] = min(distances[m.queryIdx], m.distance)
+        quality += 1.5 * np.clip((distances - 20.0) / 55.0, 0.0, 1.0)
+    # Round-robin selection across a 6 x 4 grid keeps support away from one small logo.
+    cells = (obs.uv * [6 / obs.camera.width, 4 / obs.camera.height]).astype(int)
+    buckets = cells[:, 0] + 6 * cells[:, 1]
+    rank = np.empty(len(feat), int)
+    counts = [0] * 24
+    for i in np.argsort(-quality, kind="stable"):
+        rank[i] = counts[buckets[i]]
+        counts[buckets[i]] += 1
+    return feat[np.lexsort((-quality, rank))[: cfg.anchors]]
+
+
+def solve(xyz, uv, camera, minimum):
+    if len(uv) < minimum:
+        return None
+    xyz = np.ascontiguousarray(xyz, np.float32)
+    uv = np.ascontiguousarray(uv, np.float32)
+    try:
+        ok, r, t, ids = cv2.solvePnPRansac(
+            xyz,
+            uv,
+            camera.K,
+            None,
+            iterationsCount=120,
+            reprojectionError=3.0,
+            confidence=0.998,
+            flags=cv2.SOLVEPNP_EPNP,
+        )
+        if not ok or ids is None or len(ids) < max(minimum, len(uv) * 0.32):
+            return None
+        index = ids.ravel()
+        r, t = cv2.solvePnPRefineLM(xyz[index], uv[index], camera.K, None, r, t)
+        tcw = np.eye(4)
+        tcw[:3, :3] = cv2.Rodrigues(r)[0]
+        tcw[:3, 3] = t.ravel()
+    except cv2.error:
+        return None
+    if not np.isfinite(tcw).all():
+        return None
+    pred, visible = project(camera, transform(tcw, xyz[index]))
+    errors = np.linalg.norm(pred - uv[index], axis=1)
+    keep = visible & (errors <= 3.0)
+    if keep.sum() < minimum:
+        return None
+    extent = np.ptp(uv[index][keep], axis=0)
+    if np.any(extent < np.array([camera.width, camera.height]) * 0.12):
+        return None
+    return Estimate(inverse(tcw), int(keep.sum()), len(uv), float(np.median(errors[keep])))
+
+
+def track(previous, current, cfg):
+    """Sparse optical flow with a forward/backward check and robust metric PnP."""
+    if previous.camera != current.camera or len(previous.features) < cfg.min_inliers:
+        return None
+    uv = previous.uv
+    opts = {
+        "winSize": (21, 21),
+        "maxLevel": 3,
+        "criteria": (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.02),
+    }
+    nxt, ok, err = cv2.calcOpticalFlowPyrLK(previous.grey, current.grey, uv, None, **opts)
+    if nxt is None:
+        return None
+    back, ok2, _ = cv2.calcOpticalFlowPyrLK(current.grey, previous.grey, nxt, None, **opts)
+    if back is None:
+        return None
+    keep = (
+        (ok.ravel() == 1)
+        & (ok2.ravel() == 1)
+        & (err.ravel() < 32)
+        & (np.linalg.norm(back - uv, axis=1) < 1.5)
+    )
+    estimate = solve(previous.features["xyz"][keep], nxt[keep], current.camera, cfg.min_inliers)
+    if estimate and angle(estimate.pose) < 0.8:
+        return estimate
+    return None
+
+
+def compare(ref, ref_camera, obs, estimate):
+    """Challenge the fitted pose with depth samples independent of the sparse solver."""
+    z = ref["z"].ravel()
+    y, x = np.nonzero(ref["z"] > 0)
+    if not len(x):
+        return
+    uv = (np.column_stack([x, y]) + 0.5) * [
+        ref_camera.width / GRID[0],
+        ref_camera.height / GRID[1],
+    ] - 0.5
+    xyz = ref_camera.unproject(uv, z[z > 0])
+    now = transform(inverse(estimate.pose), xyz)
+    uv, inside = project(obs.camera, now)
+    if not inside.any():
+        return
+    i, j = np.rint(uv[inside]).astype(int).T
+    seen = obs.depth[j, i]
+    expected = now[inside, 2]
+    visible = seen > 0
+    estimate.overlap = float(visible.sum() / len(x))
+    if visible.any():
+        dz = np.abs(seen[visible] - expected[visible])
+        tol = 0.06 + expected[visible] * (0.16 if obs.camera.baseline else 0.06)
+        estimate.conflict = float(np.mean(dz > tol))
+        # Blur only at probe resolution to reduce dependence on subpixel offsets.
+        low = obs.probe["grey"]
+        col = np.clip((i * GRID[0] / obs.camera.width).astype(int), 0, GRID[0] - 1)
+        row = np.clip((j * GRID[1] / obs.camera.height).astype(int), 0, GRID[1] - 1)
+        dgrey = np.abs(low[row, col].astype(float) - ref["grey"][y, x][inside])
+        estimate.support = float(np.mean((dgrey[visible] < 38) & (dz <= tol)))
+
+
+def match(anchors, ref_camera, probe, obs, cfg):
+    """Mutual descriptor matching, a ratio test, then independent geometry verification."""
+    if min(len(anchors), len(obs.features)) < cfg.min_inliers:
+        return None
+    bf = cv2.BFMatcher(cv2.NORM_HAMMING)
+    a, b = anchors["desc"], obs.features["desc"]
+    pairs = bf.knnMatch(a, b, k=2)
+    reverse = {m.queryIdx: m.trainIdx for m in bf.match(b, a)}
+    good = [
+        (m.queryIdx, m.trainIdx)
+        for m, n in pairs
+        if m.distance < 0.8 * n.distance
+        and m.distance <= 68
+        and reverse.get(m.trainIdx) == m.queryIdx
+    ]
+    if len(good) < cfg.min_inliers:
+        return None
+    i, j = np.array(good).T
+    estimate = solve(anchors["xyz"][i], obs.uv[j], obs.camera, cfg.min_inliers)
+    if estimate is not None:
+        compare(probe, ref_camera, obs, estimate)
+    return estimate

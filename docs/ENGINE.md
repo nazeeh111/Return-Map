@@ -1,0 +1,77 @@
+# Engine notes
+
+Return Map uses a single SQLite file and a single writer. There is no service, downloaded model or training phase. Each new page has its own coordinate system, anchored at a keyframe. Local coordinates keep small details close to zero even when the camera has travelled a long distance.
+
+## Observations and decisions
+
+1. The input reader checks PNG dimensions, decodes one pair and converts depth units. The engine fingerprints the pixels and calibration, reduces the frame to the configured working size and rescales the pinhole intrinsics. Stereo uses semi-global block matching on the rectified pair. Depth outside the configured interval stays invalid.
+2. The previous frame supplies depth-backed ORB features. Pyramidal Lucas–Kanade tracks them forward and back. Metric PnP with RANSAC and nonlinear refinement estimates the camera transform. The active keyframe can re-anchor that estimate. A new map starts only with enough depth and texture. The first pose defines the world origin.
+3. A lost camera, a reopened map or a fresh segment has to match an existing page. A thumbnail index proposes candidates. Bidirectional Hamming matches and a ratio test precede PnP. A separate depth grid then checks overlap, appearance support and contradictory ranges. Comparable scores at different estimated places cause abstention. Loss has no pose, adds no geometry and breaks the trajectory. There is no dead reckoning through an unsupported gap.
+4. Keyframes are triggered by motion and age. Each page has an anchor array, a small depth and grey probe, a retrieval signature and two scales of appearance. Detailed samples are evicted least recently used. A cold return reads the destination page after localization. It does not require a full-world geometry load. A thumbnail scan uses blocks of 64 signatures, so retrieval work grows with map length even when the working set stays fixed.
+5. New Gaussians have a measured centre, RGB, opacity, an isotropic metric scale and counts of supporting and conflicting observations. The coarser level has fewer samples and larger footprints. Compatible rays update color and centre with capped running weights. Large discrepancies increment conflict counts without moving the old surface to the new range. This is a sampled surface model. It does not optimize spherical harmonics or use a neural view synthesizer.
+
+## Retention policies
+
+| Policy | Localization | Appearance |
+| --- | --- | --- |
+| `balanced` | Spatial round-robin by response | Full local precision, periodic fusion |
+| `distinct` | Same grid and slots with a penalty for descriptors seen in similar earlier keyframes | Same as balanced |
+| `compact` | Balanced | Half-precision local coordinates and scale, same sample quota |
+| `paging` | Strongest responses | Plain LRU, no further fusion |
+| `prune` | Balanced | Drop low texture samples and discard fine detail at eviction |
+| `sparse` | Balanced | No appearance |
+
+The equal-cost anchor experiment changes only the anchors on copies of a common map. Whole-journey paging and balanced comparisons also vary fusion. The policies are local controls, independent of named external systems.
+
+## Budgets and pressure
+
+`Config().plan` is a byte ledger. Use `return-map inspect MAP` to see the actual saved reservations. The default limit is 96 MiB. Explicit reservations, including estimated native scratch, total about 82.5 MiB at the initial settings. Peak process RSS is measured separately. Python, shared libraries, codec internals, native allocator retention and OS caches make those numbers different. This is admission control, not an OS memory sandbox.
+
+| Reservation | Allocation rule |
+| --- | --- |
+| Ingress and decoding | 10 bytes per maximum input pixel, plus seven per queued pixel per slot |
+| Preprocessing | 100 bytes per working pixel for color, depth, matching and estimated native workspace |
+| Tracking and keyframes | 16 bytes per working pixel plus feature storage. The writer retains one previous observation |
+| Localization | Four anchor arrays plus a fixed search block allowance. Each anchor is 44 bytes |
+| Appearance | Page slots × splat quota × 22 bytes, or 14 for compact |
+| Optimization | Per-feature solve scratch and per-splat fusion scratch. Loop interpolation streams transforms |
+| Rendering | 160 bytes per working pixel plus 256 per splat. An oversized public render fails before allocation |
+| Storage | SQLite cache, transient page buffers and a fixed allowance. The live worker commits synchronously. No unbounded background flush queue |
+
+```sh
+return-map replay pairs/journey.jsonl small.rmap --fit --memory-mib 48 --pages 2 --queue 1
+return-map inspect small.rmap
+```
+
+`--fit` keeps the requested aspect ratio to integer rounding and lowers working resolution. It does not change the input ceiling, page count, anchor quota or number of slots. If the smallest supported working size cannot fit, initialization fails. `--input-pixels` can reduce ingress reservations for smaller known sensors. With no fit request the configured reservations must already fit. Enormous changes in input aspect ratio may require a different working box.
+
+The live queue rejects the newest submission when full. Admission to a saturated queue or waiting a latency target selects coarse pages, suppresses fusion and reduces periodic loop candidates. Waiting two targets also skips optional rendering and periodic loop search. Recovery after loss still needs verification. The next input can return to normal once the queue drains. A synchronous integrator can explicitly pass `pressure=1` or `pressure=2`. A deadline miss is observable and is never treated as a dropped sample.
+
+The database reserves 45% of `disk_mib` for committed pages, leaving space for the rollback journal and overhead. A full database raises `BufferError` and rolls back the frame. Archive a snapshot and start a new map if necessary. Disk growth, map lookup time and correction time are not constant. The browser, snapshot creation, benchmark traces, callers' arrays and futures retained by callers have separate memory and disk costs.
+
+## Corrections and notes
+
+```python
+from returnmap import Mapper
+
+with Mapper("station.rmap") as engine:
+    note = engine.store.annotate(1, [0.1, 0.37, 3.45], "Kiosk")
+    pose = engine.store.pose(2).copy()
+    pose[0, 3] += 0.02
+    moved = engine.correct(2, pose, fixed=1)
+    print(moved, list(engine.store.annotations()))
+```
+
+Supply a rigid 4 × 4 camera-to-world matrix. With no fixed page the named page and its descendants move rigidly. A supplied fixed page must be a strict ancestor. The engine distributes a rigid residual using shortest-arc rotation and linear translation along that parent path. Side branches move with their attachment point. Other branches of the fixed page stay unchanged.
+
+For an automatic loop, the verified historical view and motion prediction provide the endpoint residual. Their common ancestor stays fixed. A parent-path pose must have moved farther away or turned farther from the matched view. Excessive disagreement with the predicted motion rejects the loop. Each update changes pose rows and the correction log in one transaction. The traversal walks indexed parent links. Local Gaussian, anchor, annotation and frame payloads stay untouched. Resolve poses on read through `Store.trajectory()` and `Store.annotations()`. This is a tree correction, with no global bundle adjustment or robust multi-loop graph solve. A bad closure can still distort a map.
+
+## Persistence and viewing
+
+Every processed frame, including a loss, has a timestamped receipt in the transaction that modified its map. SQLite uses full synchronous commits and a rollback journal. Reopen with a writer after an unclean exit so SQLite can recover any hot journal. Retry the last exact sample if its receipt is uncertain. The engine checks both timestamp and a digest of calibration and pixels. A different sample at the same timestamp fails. The previous optical-flow frame is deliberately transient. The next new observation has to relocalize.
+
+`return-map check` performs integrity, foreign-key and payload checks. It is not authentication against intentional tampering. Use trusted maps only. A portable `.rmap` is a transactionally consistent backup and contains potentially sensitive visual information, trajectory and notes. A PLY export streams the best stored level of each page in world coordinates. CSV includes missing poses as empty matrix fields. File exports do not overwrite a destination.
+
+`return-map export MAP report.html` produces a self-contained viewer with at most 54,000 sampled splats, 4,096 timeline entries and 128 annotations. The software rasterizer caps a view at 2.2 million pixels. It is an exploratory preview with a separate display budget. Its colors are not the numerical reference renderer used for PSNR. `return-map serve MAP` serves read-only snapshots on the local loopback interface. Reload for new commits.
+
+Unknown pixels remain transparent outside measured splat footprints. Local filtering around a measured point can cover adjacent pixels. No free-space guarantee follows from an empty patch. The map contains no inferred solid surface across an unseen room. Confidence and disagreement are heuristic diagnostics, not calibrated error probabilities.

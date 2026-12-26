@@ -1,0 +1,69 @@
+# Reproduce the recorded comparisons
+
+Read the [evaluation protocol](PROTOCOL.md) before interpreting a score. Only runs with actual measurements belong in the results. A paper table, synthetic station replay or locally named control cannot stand in for an unavailable upstream method.
+
+## Recordings
+
+Inputs are supplied separately under their own terms. [Input hashes](inputs.json) pin exactly what was used. No hosted data is fetched by the mapper or by the evaluation scripts.
+
+| ID | Sensor and reference | Selected files |
+| --- | --- | --- |
+| `tum` | [TUM Freiburg 1 RPY](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download), RGB-D and motion capture | `rgbd_dataset_freiburg1_rpy`, `groundtruth.txt` |
+| `karlsruhe` | [Karlsruhe stereo sequences](https://www.cvlibs.net/datasets/karlsruhe_sequences/), drive 0019, approximate GPS/IMU positions | `2010_03_09_drive_0019`, sibling calibration file and `insdata.txt` |
+| `lounge` | [Zhou and Koltun, Dense Scene Reconstruction with Points of Interest](https://qianyi.info/scenedata.html), RGB-D with estimated poses | [Open3D Lounge archive](https://github.com/isl-org/open3d_downloads/releases/tag/20220301-data), `color`, `depth`, `lounge_trajectory.log` |
+| `kitti` | [Geiger, Lenz and Urtasun, KITTI](https://www.cvlibs.net/datasets/kitti/eval_odometry.php), rectified greyscale stereo and reference poses | `sequences/09`, `poses/09.txt` |
+
+The exact recording copies for TUM, Karlsruhe and KITTI were read from public dataset folders at [3842ede](https://github.com/nihalsuri/fast-visual-odometry-rgbd/tree/3842ede851b6e2c69eee81bbd9dd6ec2dbe7b6ad/data), [e71a95f](https://github.com/nsabhari/3D-2D_Stereo_VO/tree/e71a95feb08a41ec94c1fd8132f6d9875153e458/Data%20Set) and [72e4f7b](https://github.com/r-shima/stereo_visual_odometry/tree/72e4f7b72992ea9ef035287399a035424caa402b). Only recordings, calibration, time lists and scorer references are needed. KITTI is subject to [CC BY-NC-SA 3.0](https://www.cvlibs.net/datasets/kitti/). Use the original dataset providers and comply with their terms. No code from those mirrors is required.
+
+## Runs
+
+Use an installed checkout, an empty output directory per run and the sensor root and reference path from the table. For instance, after extracting Lounge, run the following in a POSIX shell.
+
+```sh
+route=lounge
+source_dir=/path/to/lounge
+reference="$source_dir/lounge_trajectory.log"
+python scripts/identify_inputs.py "$route" "$source_dir" "$reference"
+for policy in balanced distinct paging prune sparse compact
+do
+  python scripts/measure.py "$route" "$source_dir" "work/$route-$policy" --method "$policy" --hz 10
+done
+python scripts/score.py "$route" "$reference" work/lounge-{balanced,distinct,paging,prune,sparse,compact} --output work/lounge.json
+python scripts/retention.py "$route" "$source_dir" "$reference" work/lounge-anchors --stop 1500
+```
+
+The brace expansion above requires Bash or Zsh. Use the same options for every method. `measure.py` writes an event trace, run metadata and, for the built-in methods, a map. Sensor file hashing occurs after the timed interval. The scorer rejects a mismatched input or reference digest. A prefix or stride experiment cannot qualify as a full journey. An unpaced run uses `--hz 0`. Processing time is sensitive to hardware, file caches and unrelated load. The trace and map can reveal the private route. Keep both out of version control.
+
+`retention.py` changes only the selected descriptors and coordinates on a common set of pages. The experiment measures each policy in its own process and reports retrieval through pose verification separately from the cost through a successful single-page render. Use the same prefix and odd offset per policy. Prescribed development prefixes are 360 TUM and 186 Karlsruhe inputs. Confirmation prefixes are 1,500 Lounge and 796 KITTI inputs.
+
+## External sparse baseline
+
+The [ORB-SLAM2](https://github.com/raulmur/ORB_SLAM2) headless driver is for an independent checkout. The executable remains local. It uses the upstream tracker, mapping, loop detection and vocabulary. The adapter disables the display, supplies compatibility includes for OpenCV 4 and modern C++, and sends a single pair per request. It receives the upstream tracking state and online pose. A lost-state matrix receives no pose credit.
+
+```sh
+git clone https://github.com/raulmur/ORB_SLAM2.git work/orb2
+git -C work/orb2 checkout f2e6f51cdc8d067655d90a78c06261378e07e8f3
+git clone https://github.com/eigenteam/eigen-git-mirror.git work/eigen
+git -C work/eigen checkout cf794d3b741a6278df169e58461f8529f43bce5d
+cmake -S scripts/orb2 -B work/orb-build -DCMAKE_BUILD_TYPE=Release \
+  -DORB2="$PWD/work/orb2" -DEIGEN="$PWD/work/eigen"
+cmake --build work/orb-build --parallel 2
+tar -xzf work/orb2/Vocabulary/ORBvoc.txt.tar.gz -C work/orb-build ORBvoc.txt
+python scripts/measure.py "$route" "$source_dir" "work/$route-orb2" --method orb2 --hz 10
+```
+
+Use a C++14 compiler, POSIX, CMake 3.18+ and OpenCV 4 development files with core, features2d, imgcodecs, imgproc and calib3d. The Python wheel alone does not supply CMake metadata. Add `-DOpenCV_DIR=...` for a nonstandard location. Record initialization separately. The upstream mapper can continue work on its own threads. Frame latency ends at the tracking reply. Shutdown and initialization are included in whole-run time. There is no equivalent persistent dense map in this driver.
+
+## GPU systems
+
+No CUDA-capable device or NVIDIA toolchain was available on the Apple Silicon evaluation host. None of these projects' numbers are imported. Their native pipelines and hardware requirements prevent a like-for-like run here.
+
+| Reference | Checked source and outstanding requirement |
+| --- | --- |
+| [Pocket-SLAM](https://github.com/UMN-ZhaoLab/Pocket-SLAM/tree/e3b5ca4e124f74f289402aff134038ada4285542) | CUDA 11.6 setup, research-licensed depth rasterizer, learned features and stereo weights. Separate preprocessing and pose refinement would need timing and causal controls |
+| [LSG-SLAM](https://github.com/lsg-slam/LSG-SLAM/tree/2b8cfdba02d7010ea18a5c02d3fc227253804fee) | CUDA extension, depth and global-feature preprocessing, separate pose graph and structure refinement |
+| [DiskChunGS](https://github.com/leggedrobotics/DiskChunGS/tree/f179f372bcde0f2f20a9ce8fe4369c045c621b67) | NVIDIA container, third-party rasterizer terms and stereo color data for the documented KITTI path |
+| [RTG-SLAM](https://github.com/MisEty/RTG-SLAM/tree/49dada148551961e2dee38040a4f760fa1b0f01d) | Compact RGB-D Gaussian system with CUDA utilities, modified ORB bindings and a separate PyTorch environment |
+| [SplaTAM](https://github.com/spla-tam/SplaTAM/tree/da6bbcd24c248dc884ac7f49d62e91b841b26ccc) | CUDA/PyTorch and depth rasterization extension |
+
+Future comparisons need a common supported sensor representation, a matched acquisition schedule, wall-clock preprocessing and all worker queues, GPU high-water measurements across processes, cold-page evidence, and separate online and post-refinement scores. No equivalent result can be inferred from a local policy name.

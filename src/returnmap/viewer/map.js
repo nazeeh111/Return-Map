@@ -1,0 +1,260 @@
+"use strict";
+(() => {
+  const el=id=>document.getElementById(id);
+  const write=(id,value)=>{el(id).textContent=value};
+  const num=n=>n.toLocaleString("en-US"), pct=n=>n==null?"—":(100*n).toFixed(1)+"%";
+  const mib=bytes=>(bytes/1048576).toFixed(2)+" MiB";
+  const ms=n=>n==null?"—":n.toFixed(1)+" ms";
+  const fields=(id,values)=>{
+    const root=el(id);
+    root.replaceChildren();
+    for (const [k,v] of values) {
+      const key=document.createElement("dt"), val=document.createElement("dd");
+      key.textContent=k; val.textContent=v??"—"; root.append(key,val);
+    }
+  };
+  el("help").onclick=()=>document.querySelector("dialog").showModal();
+  const data=JSON.parse(el("data").textContent);
+  const events=data.events, cloud=Raster.cloud(data.points), box=Raster.bounds(cloud,events);
+  const canvas=el("map"), ctx=canvas.getContext("2d"), scrub=el("scrub");
+  const state={view:"orbit",layer:"rgb",zoom:1,yaw:-.36,pitch:.38,offset:[0,0]};
+  let index=events.length-1, timer, pending, cached, cacheKey;
+  const frame=()=>events[index];
+  const pos=m=>[m[3],m[7],m[11]];
+  const returned=e=>e.cold && ["loop","relocalized"].includes(e.status);
+  const lost=e=>e.status==="lost";
+  const cap=(v,min,max)=>Math.max(min,Math.min(max,v));
+  function fit() {
+    state.offset=[0,0]; state.zoom=1; state.yaw=state.view==="plan"?0:-.36;
+    state.pitch=state.view==="plan"?Math.PI/2:.38; schedule();
+  }
+  function zoom(x) {
+    state.zoom=cap(state.zoom*x,.1,25);
+    schedule();
+  }
+  function schedule() {
+    if (!pending) pending=requestAnimationFrame(()=>{pending=null;paint()});
+  }
+  function paint() {
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if (!w || !h) return;
+    const ratio=Math.min(devicePixelRatio||1,Math.sqrt(2000000/(w*h)),1.5);
+    canvas.width=Math.max(1,Math.round(w*ratio)); canvas.height=Math.max(1,Math.round(h*ratio));
+    const W=canvas.width,H=canvas.height, event=frame();
+    const project=Raster.projector(W,H,state,box,event);
+    // Frame changes only move the trajectory marker in world views. Keep one background.
+    const key=JSON.stringify([W,H,state,state.view==="camera"?index:null]);
+    if(cacheKey!==key){
+      cached=null;
+      cached=new ImageData(Raster.draw(cloud,W,H,project,state.layer),W,H);
+      cacheKey=key;
+    }
+    ctx.putImageData(cached,0,0);
+    const camera=state.view==="camera";
+    const legend={rgb:"Blank space is unmeasured",coverage:"Dim to bright · fewer to more observations",
+      uncertainty:"Teal to amber · lower to higher", conflict:"Rose · conflicting depths"};
+    write("key",project && data.pages ? legend[state.layer] : "");
+    write("empty",!data.pages?"No measured map yet":!project?"No verified pose at this frame":
+          !cloud.length?"Sparse map · no appearance samples":"");
+    write("cameraName",camera?"Selected camera":state.view==="plan"?"Top view":"Drag to orbit · scroll to zoom");
+    write("scale","");
+    if (!project) return;
+    if (!camera) {
+      const px=project(...box.center)[3]/ratio;
+      const base=10**Math.floor(Math.log10(80/px));
+      const unit=[5,2,1].find(x=>x*base*px<=95)*base;
+      el("scale").style.width=(px*unit)+"px";
+      write("scale",num(+unit.toPrecision(3))+" m");
+    }
+    ctx.lineJoin="round"; ctx.lineCap="round";
+    if (el("path").checked && !camera) {
+      ctx.beginPath();
+      let last=null;
+      for(const e of events) {
+        if (e.pose) {
+          const p=project(...pos(e.pose));
+          if (!last?.pose || last.segment!==e.segment || e.status==="relocalized")
+            ctx.moveTo(p[0],p[1]);
+          else ctx.lineTo(p[0],p[1]);
+        }
+        last=e;
+      }
+      ctx.strokeStyle="#0d1825";ctx.lineWidth=5*ratio;ctx.stroke();
+      ctx.strokeStyle="#74b9ff";ctx.lineWidth=2.3*ratio;ctx.stroke();
+      if(event?.pose) {
+        const m=event.pose, start=pos(m), p=project(...start);
+        const size=box.size*.06;
+        const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dy])=>project(
+          ...start.map((v,k)=>v+size*(.55*dx*m[k*4]+.38*dy*m[k*4+1]+m[k*4+2]))));
+        ctx.beginPath();
+        corners.forEach((q,i)=>{
+          ctx.moveTo(p[0],p[1]); ctx.lineTo(q[0],q[1]);
+          ctx.lineTo(corners[(i+1)%4][0],corners[(i+1)%4][1]);
+        });
+        ctx.lineWidth=1.3*ratio;ctx.strokeStyle="#fff";ctx.stroke();
+        ctx.beginPath();ctx.arc(p[0],p[1],4.5*ratio,0,2*Math.PI);
+        ctx.fillStyle=returned(event)?"#5fc39c":"#fff";ctx.fill();
+      }
+    }
+    if (el("notes").checked) {
+      ctx.font='600 '+(12*ratio)+'px "Public Sans",sans-serif';
+      const drawn=[];
+      for (const note of data.notes) {
+        const p=project(...note.world);
+        if(!p || p[0]<0 || p[1]<0 || p[0]>W || p[1]>H) continue;
+        const text=note.label.length>32?note.label.slice(0,29)+"…":note.label;
+        const tw=ctx.measureText(text).width+16*ratio;
+        const x=cap(p[0]+15*ratio,2,W-tw-2),y=cap(p[1]-36*ratio,3,H-52*ratio);
+        if(drawn.some(([a,b,t])=>Math.abs(b-y)<25*ratio && x<a+t && a<x+tw)) continue;
+        drawn.push([x,y,tw]);
+        ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(x+8*ratio,y+17*ratio);
+        ctx.lineWidth=ratio;ctx.strokeStyle="#fff";ctx.stroke();
+        ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(p[0],p[1],3*ratio,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle="#101013";ctx.fillRect(x,y,tw,23*ratio);
+        ctx.fillStyle="white";ctx.fillText(text,x+8*ratio,y+16*ratio);
+      }
+    }
+  }
+
+  function charts(){
+    const strip=el("strip"), q=el("queue");
+    for(const c of [strip,q]) c.width=Math.max(1,c.clientWidth);
+    strip.height=36;q.height=46;
+    const s=strip.getContext("2d"), b=q.getContext("2d");
+    b.fillStyle="#39393d";
+    for(const y of [0,22,45]) b.fillRect(0,y,q.width,1);
+    const step=strip.width/events.length, qs=q.width/events.length;
+    for (let i=0;i<events.length;i++) {
+      const e=events[i];
+      s.fillStyle=lost(e)?"#ff788d":returned(e)?"#5fc39c":"#85878d";
+      s.fillRect(i*step,7,Math.max(1,step-(step>4?2:0)),22);
+      if(e.evicted){s.fillStyle="#e8b44d";s.fillRect(i*step,1,Math.max(1,step-2),4)}
+      const depth=45*e.backlog/data.queue;
+      b.fillStyle="#619fe6";
+      b.fillRect(i*qs,45-depth,Math.max(1,qs-1),depth);
+    }
+    b.fillStyle="#fff";b.fillRect(Math.min(q.width-1,qs*(index+.5)),0,1,q.height);
+  }
+
+  function select(i) {
+    index=cap(i,0,events.length-1);
+    const e=frame();
+    if(!e) return;
+    scrub.value=index;
+    write("counter",num(e.frame)+" / "+num(data.frames));
+    write("selected","Frame "+num(e.frame));
+    write("page",e.page?"Page "+num(e.page):"No page");
+    write("time",e.time.toFixed(2)+" s");
+    write("valid",pct(e.observed));
+    const status={origin:"Origin",tracked:"Tracked",loop:"Loop corrected",relocalized:"Relocalized",lost:"Tracking lost"};
+    write("status",returned(e)?"Cold return":status[e.status]);
+    el("status").style.color=returned(e)?"var(--good)":lost(e)?"var(--bad)":"var(--text)";
+    let detail=e.reason.replaceAll("_"," ");
+    if (e.correction) detail="Corrected "+num(e.correction.affected)+" page poses";
+    else if (returned(e)) detail="Verified and reloaded page "+num(e.page);
+    else if (e.candidate_rejected) detail="Rejected match · "+e.candidate_rejected.replaceAll("_"," ");
+    else if (e.evicted) detail="Evicted page "+num(e.evicted);
+    write("detail",detail[0].toUpperCase()+detail.slice(1));
+    fields("pose",[["Inliers",num(e.inliers)],["Pose uncertainty",pct(e.uncertainty)],
+         ["Depth disagreement",pct(e.conflict)],["Conflicting splats",num(e.conflicts)]]);
+    fields("workload",[["Compute",ms(e.compute_ms)],["Queue wait",ms(e.wait_ms)],
+         ["Dropped so far",num(e.dropped)],["Pressure",["Normal","Coarse","Tracking first"][e.pressure]]]);
+    write("maxQueue",e.backlog+" / "+data.queue);
+    fields("storage",[["Resident pages",num(e.resident_pages)+" / "+num(data.capacity)],
+            ["Appearance",mib(e.appearance_bytes)],["Total on disk",mib(data.disk)],
+            ["Corrections",num(data.loops)]]);
+    const mask=el("mask").getContext("2d");
+    mask.clearRect(0,0,128,96);
+    const bits=atob(e.support_mask);
+    mask.fillStyle="#79aed4";
+    for(let j=0;j<768;j++) if(bits.charCodeAt(j>>3)&(128>>(j%8)))
+      mask.fillRect(4*(j%32),4*Math.floor(j/32),3,3);
+    charts();schedule();
+  }
+
+  function stop(){
+    clearTimeout(timer); timer=null;
+    el("play").setAttribute("aria-label","Play");
+    el("playSymbol").setAttribute("d","M6 4v16l13-8z");
+  }
+  function play(){
+    if(index>=events.length-1){stop();return}
+    const delay=1000*(events[index+1].time-frame().time);
+    timer=setTimeout(()=>{select(index+1);play()},cap(delay,30,750));
+  }
+  el("play").onclick=()=>{
+    if(timer){stop();return}
+    if(index>=events.length-1) select(0);
+    el("play").setAttribute("aria-label","Pause");
+    el("playSymbol").setAttribute("d","M6 4h4v16H6zm8 0h4v16h-4z");play();
+  };
+  scrub.oninput=()=>{stop();select(Number(scrub.value))};
+  for(const [name,test] of [["lost",lost],["return",returned]]) {
+    el(name).disabled=!events.some(test);
+    el(name).onclick=()=>{
+      stop();
+      for(let j=1;j<=events.length;j++) {
+        const target=(index+j)%events.length;
+        if(test(events[target])){select(target);return}
+      }
+    };
+  }
+  for(const role of ["view","layer"]) {
+    const group=document.querySelectorAll("[data-"+role+"]");
+    for (const button of group) button.onclick=()=>{
+      for (const other of group) other.setAttribute("aria-pressed",String(other===button));
+      state[role]=button.dataset[role];
+      if(role==="view") fit(); else schedule();
+    };
+  }
+  el("path").onchange=el("notes").onchange=schedule;
+  el("notes").disabled=data.notes.length===0;
+  el("closer").onclick=()=>zoom(1.25);
+  el("farther").onclick=()=>zoom(.8);
+  el("fit").onclick=fit;
+  let drag;
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
+  canvas.onlostpointercapture=()=>{drag=null};
+  canvas.onpointermove=e=>{
+    if(!drag)return;
+    const x=e.clientX-drag[0],y=e.clientY-drag[1];
+    drag=[e.clientX,e.clientY];
+    if(e.shiftKey || state.view!=="orbit"){
+      state.offset[0]+=x/canvas.clientWidth;state.offset[1]+=y/canvas.clientHeight;
+    }else{
+      state.yaw+=x*.008;state.pitch=cap(state.pitch-y*.008,-1.56,1.56);
+    }
+    schedule();
+  };
+  canvas.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015))};
+  canvas.onkeydown=e=>{
+    if(e.key==="+"||e.key==="=") zoom(1.25);
+    else if(e.key==="-") zoom(.8);
+    else if(e.key==="Home") fit();
+    else if(e.key.startsWith("Arrow")){
+      const x=Number(e.key==="ArrowRight")-Number(e.key==="ArrowLeft");
+      const y=Number(e.key==="ArrowUp")-Number(e.key==="ArrowDown");
+      if(state.view==="orbit"){
+        state.yaw+=.08*x;state.pitch=cap(state.pitch+.08*y,-1.56,1.56);
+      }else{state.offset[0]+=.05*x;state.offset[1]-=.05*y}
+      schedule();
+    }else return;
+    e.preventDefault();
+  };
+  write("name",data.name);
+  write("scope",num(data.frames)+" frames · "+num(data.pages)+" pages · "+data.policy+" snapshot");
+  write("budget","Working reservations "+mib(data.plan.total)+" of "+data.memory_mib+
+        " MiB. Process memory includes native libraries and runtime overhead. This viewer has a separate display budget.");
+  write("shown",num(cloud.length/9)+" displayed splats");
+  write("sampling",data.stride>1?"Every "+num(data.stride)+" frames":"");
+  scrub.max=Math.max(0,index);
+  if(events.length) {
+    write("first","Frame "+events[0].frame);
+    write("last","Frame "+num(data.frames));
+    select(index);
+    new ResizeObserver(()=>{charts();schedule()}).observe(canvas);
+  } else {
+    write("empty","No measured frames");
+    for(const node of document.querySelectorAll("button:not(#help):not(dialog button),input")) node.disabled=true;
+  }
+})();
