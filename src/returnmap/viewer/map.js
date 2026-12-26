@@ -188,6 +188,11 @@
     else if (returned(e)) detail="Verified and reloaded page "+num(e.page);
     else if (e.candidate_rejected) detail="Rejected match · "+e.candidate_rejected.replaceAll("_"," ");
     else if (e.evicted) detail="Evicted page "+num(e.evicted);
+    if(e.depth_warning){
+      write("status","Motion uncertain");
+      el("status").style.color="var(--bad)";
+      detail="Depth conflict · pose only, no geometry update";
+    }
     write("detail",detail[0].toUpperCase()+detail.slice(1));
     const proof=e.evidence;
     fields("pose",[[lost(e)&&proof?"Rejected inliers":"Inliers",num(lost(e)&&proof?proof.inliers:e.inliers)],
@@ -197,6 +202,8 @@
        ["Candidates checked",e.searched??"—"],["Proposed page",proof?.page??"—"],
        ["Depth overlap",pct(proof?.overlap)],["Depth + color support",pct(proof?.support)],
        ["Reprojection error",proof?proof.median_px.toFixed(2)+" px":"—"]];
+    if(e.depth_warning) evidence.push(["Motion support",pct(e.motion_support)],["Range overlap",pct(e.motion_overlap)],
+      ["Nearer samples",pct(e.motion_nearer)],["Farther samples",pct(e.motion_farther)]);
     if(e.guided_checks) evidence.push(["Guided checks",e.guided_checks]);
     if(proof?.projected) evidence.push(["Final fit","Projected features"]);
     if(proof?.occluded!=null) evidence.push(["Nearer depth",pct(proof.occluded)],["Missing surface",pct(proof.missing)]);

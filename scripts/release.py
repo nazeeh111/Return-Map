@@ -23,7 +23,15 @@ from returnmap.demo import CAMERA, DEMO_CONFIG
 from returnmap.mapper import fingerprint
 from returnmap.view import document, snapshot
 
-DEMO = ("station-pairs.zip", "station.rmap", "station.html", "replay-checks.json")
+STATIONS = {"rgbd": "station", "stereo": "station-stereo"}
+DEMO = (
+    "station-pairs.zip",
+    "station.rmap",
+    "station.html",
+    "station-stereo.rmap",
+    "station-stereo.html",
+    "replay-checks.json",
+)
 ASSETS = (*DEMO, WHEEL, SOURCE, "results.json", "results.html", "LICENSE", "NOTICE.md")
 SENSORS = {"rgbd": "depth", "stereo": "right"}
 # Hash the decoded sensor fingerprints, in acquisition order. The two separately
@@ -85,9 +93,11 @@ def write_demo(work):
         print(sensor, result["frames"], result["decoy"], result["return_page"], flush=True)
     package = work / "demo"
     package.mkdir()
-    shutil.copyfile(work / "rgbd" / "portable.rmap", package / "station.rmap")
-    with Store(package / "station.rmap", readonly=True) as db:
-        (package / "station.html").write_text(document(snapshot(db)), encoding="utf-8")
+    for sensor, stem in STATIONS.items():
+        target = package / (stem + ".rmap")
+        shutil.copyfile(work / sensor / "portable.rmap", target)
+        with Store(target, readonly=True) as db:
+            (package / (stem + ".html")).write_text(document(snapshot(db)), encoding="utf-8")
     with zipfile.ZipFile(package / "station-pairs.zip", "x") as archive:
 
         def put(name, data):
@@ -194,10 +204,14 @@ def check_demo(package, build):
             and archive.read("README.txt") == GUIDE.encode(),
             "incomplete notices",
         )
-        receipts = check_recording(archive, "rgbd")
-        check_recording(archive, "stereo")
+        for result in report["checks"]:
+            sensor = result["sensor"]
+            check_map(package, STATIONS[sensor], result, check_recording(archive, sensor))
+
+
+def check_map(package, stem, result, receipts):
     # These files were produced by the challenge. Never run this verifier on untrusted maps.
-    with Store(package / "station.rmap", readonly=True) as db:
+    with Store(package / (stem + ".rmap"), readonly=True) as db:
         require(db.check()["frames"] == 49, "incomplete sample map")
         require(
             db.cfg == DEMO_CONFIG
@@ -207,21 +221,23 @@ def check_demo(package, build):
         )
         rows = list(db.trajectory())
         wrong, good = rows[-2:]
-        rgbd = report["checks"][0]
         require(
-            wrong["evidence"]["inliers"] == rgbd["decoy_inliers"]
-            and wrong["evidence"]["conflict"] == rgbd["decoy_depth_conflict"]
-            and good["inliers"] == rgbd["inliers"]
-            and good["fidelity"] == rgbd["fidelity"]
-            and sum(bool(r["evicted"]) for r in rows) == rgbd["evictions"],
-            "wrong RGB-D receipt summary",
+            wrong["evidence"]["inliers"] == result["decoy_inliers"]
+            and wrong["evidence"]["conflict"] == result["decoy_depth_conflict"]
+            and good["inliers"] == result["inliers"]
+            and good["fidelity"] == result["fidelity"]
+            and sum(bool(r["evicted"]) for r in rows) == result["evictions"],
+            f"wrong {stem} receipt summary",
         )
         require(
             wrong["pose"] is None
             and wrong["reason"] == "conflict"
             and good["page"] == 1
             and good["cold"]
-            and good["status"] == "relocalized",
+            and good["status"] == "relocalized"
+            and 1 not in wrong["resident_ids"]
+            and 1 in good["resident_ids"]
+            and all(r["pose"] is not None for r in rows[:-3]),
             "bad demo outcome",
         )
         require(
@@ -230,7 +246,7 @@ def check_demo(package, build):
         )
         require([r["label"] for r in db.annotations()] == ["Ticket kiosk"], "unexpected annotation")
         require(
-            document(snapshot(db)) == (package / "station.html").read_text(encoding="utf-8"),
+            document(snapshot(db)) == (package / (stem + ".html")).read_text(encoding="utf-8"),
             "viewer differs from the map",
         )
 

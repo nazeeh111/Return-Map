@@ -16,7 +16,7 @@ from .mapper import Mapper, locate, locate_and_render
 from .model import POLICIES, Config, disk_bytes
 from .recording import samples
 from .replay import replay
-from .store import Store
+from .store import Store, new_output
 from .view import export, serve
 
 
@@ -80,6 +80,12 @@ def parser():
         action="store_true",
         default=None,
         help="average keyframe colors over measured, continuous surfaces",
+    )
+    r.add_argument(
+        "--background-flow",
+        action="store_true",
+        default=None,
+        help="experimental RGB-D tracking with more distant correspondences in moving scenes",
     )
     r.add_argument("--latency-ms", type=float)
     r.add_argument("--policy", choices=POLICIES)
@@ -195,8 +201,8 @@ def run(args):
                     ok, encoded = cv2.imencode(".png", bgra)
                     if not ok:
                         raise OSError("PNG encoding failed")
-                    with args.render.open("xb") as out:
-                        out.write(encoded)
+                    with new_output(args.render) as temp:
+                        temp.write_bytes(encoded)
                     last["saved"] = str(args.render)
                     last["measured_pixels"] = int(image.measured.sum())
             else:

@@ -115,7 +115,7 @@ def run(args):
     route = args.route
     stop = PREFIX[route]
     step = 30 if route == "bedroom" else 10
-    cfg = Config(anchors=64)
+    cfg = Config(anchors=64, background_flow=args.background_flow)
     expected = json.loads((ROOT / "docs" / "inputs.json").read_text())[route]
     result = provenance()
     args.out.mkdir(parents=True, exist_ok=False)
@@ -131,6 +131,8 @@ def run(args):
         created, cold, used = catalog(db)
         if used != stop or db.cfg != cfg:
             raise ValueError("requires the balanced 64-anchor prefix")
+        result["prefix_summary"] = db.summary()
+        result["background_flow"] = cfg.background_flow
         anchors = db.scalar("SELECT sum(length(anchors)) FROM landmarks")
         appearance = db.scalar("SELECT sum(length(data)) FROM appearance")
     held = sorted(created[pid] + 5 for pid in cold if created[pid] + 5 < stop)
@@ -205,8 +207,15 @@ if __name__ == "__main__":
         action="store_true",
         help="audit a stopped prefix with no evictions in the existing output directory",
     )
+    p.add_argument(
+        "--background-flow",
+        action="store_true",
+        help="use the moving-foreground trial when building the common prefix",
+    )
     args = p.parse_args()
     if args.check_empty:
+        if args.background_flow:
+            p.error("--check-empty is for the original balanced prefix")
         if args.catalog or not (args.out / "common.rmap").is_file():
             p.error("--check-empty needs the prefix output directory and no --catalog")
         result = failed_prefix(args.route, args.source, args.reference, args.out / "common.rmap")

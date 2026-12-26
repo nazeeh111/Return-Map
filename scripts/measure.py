@@ -176,7 +176,9 @@ def main():
     parser.add_argument("route", choices=ROUTES)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--method", choices=(*POLICIES, "orb2", "spz", "filtered"), required=True)
+    parser.add_argument(
+        "--method", choices=(*POLICIES, "orb2", "spz", "filtered", "background"), required=True
+    )
     parser.add_argument("--spz-lib", type=Path, help="trusted local SPZ bridge")
     parser.add_argument("--orb-dir", type=Path, default=Path("work/orb-build"))
     parser.add_argument("--hz", type=float, required=True)
@@ -197,10 +199,14 @@ def main():
 
         codec = SpzControl(args.spz_lib)
     cfg = Config(
-        policy={"orb2": "sparse", "spz": "balanced", "filtered": "balanced"}.get(
-            args.method, args.method
-        ),
+        policy={
+            "orb2": "sparse",
+            "spz": "balanced",
+            "filtered": "balanced",
+            "background": "balanced",
+        }.get(args.method, args.method),
         filter_color=args.method == "filtered",
+        background_flow=args.method == "background",
         pages=args.pages,
         latency_ms=args.latency_ms,
         anchors=args.anchors,

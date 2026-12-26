@@ -286,7 +286,7 @@ class Mapper:
         mismatch = np.linalg.norm(prediction[:3, 3] - relative[:3, 3])
         return away and mismatch <= margin + 0.08 * travelled
 
-    def _estimate(self, obs, frame_id, pressure):
+    def _estimate(self, obs, frame_id, pressure, continuous):
         cfg = self.cfg
         newest = self.store.scalar("SELECT max(id) FROM poses")
         info = {"status": "lost", "reason": "no_match", "candidate": None, "correction": None}
@@ -303,6 +303,31 @@ class Mapper:
                 compare(self.previous.probe, self.previous.camera, obs, est)
                 nearby = np.linalg.norm(est.pose[:3, 3]) < 0.2 and angle(est.pose) < 0.12
                 limit = 0.15 if nearby and not obs.camera.baseline else 0.52
+                if (
+                    est.background
+                    and continuous
+                    and nearby
+                    and not obs.camera.baseline
+                    and min(est.occluded, est.missing) > 0
+                    and (angle(est.pose) > 0.01 or np.linalg.norm(est.pose[:3, 3]) > 0.02)
+                    and 0.15 < est.conflict <= 0.23
+                    and max(est.occluded, est.missing) <= 0.20
+                    and est.inliers >= max(40, 0.5 * est.tried)
+                    and est.median_px <= 2
+                    and est.support >= 0.65
+                    and est.overlap >= 0.70
+                ):
+                    world = self.store.pose(self.page) @ self.local @ est.pose
+                    info.update(
+                        status="tracked",
+                        reason="partial_depth",
+                        depth_warning=True,
+                        motion_support=est.support,
+                        motion_overlap=est.overlap,
+                        motion_nearer=est.occluded,
+                        motion_farther=est.missing,
+                    )
+                    return self.page, world, est, info
                 if est.conflict > limit or est.overlap < 0.15 or est.support < 0.23:
                     info["reason"] = "conflict"
                     est = None
@@ -399,7 +424,7 @@ class Mapper:
         if world is None:
             return None, None, None
         local = world if page is None else inverse(self.store.pose(page)) @ world
-        if info["status"] == "tracked":
+        if info["status"] == "tracked" and not info.get("depth_warning"):
             age = self.since_page + 1
             shift = float(np.linalg.norm(local[:3, 3]))
             turn = angle(local)
@@ -469,6 +494,7 @@ class Mapper:
             local = np.eye(4)
         elif (
             not pressure
+            and not info.get("depth_warning")
             and cfg.policy not in ("paging", "sparse")
             and (frame_id % 3 == 0 or info["candidate"])
         ):
@@ -530,7 +556,8 @@ class Mapper:
                 if (self.store.scalar("SELECT max(id) FROM events") or 0) != self.last:
                     raise RuntimeError("another writer advanced the map. Reopen before processing")
                 stage = perf_counter()
-                page, world, est, info = self._estimate(obs, frame_id, pressure)
+                continuous = bool(last and last[1] == self.segment and frame.time - last[2] <= 0.25)
+                page, world, est, info = self._estimate(obs, frame_id, pressure, continuous)
                 info.update(
                     tracking_ms=elapsed(stage),
                     preprocessing_ms=prep,
@@ -558,6 +585,8 @@ class Mapper:
                     * (1 - est.conflict)
                     * math.exp(-est.median_px / 4)
                 )
+                if info.get("depth_warning"):
+                    confidence = min(0.5, confidence)
                 info.update(
                     match_local=local.tolist() if info["candidate"] else None,
                     inliers=est.inliers if est else 0,

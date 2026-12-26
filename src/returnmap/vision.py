@@ -45,6 +45,7 @@ class Estimate:
     occluded: float = 0.0
     missing: float = 0.0
     projected: bool = False
+    background: bool = False
 
     @property
     def score(self):
@@ -209,6 +210,13 @@ def track(previous, current, cfg):
         & (err.ravel() < 32)
         & (np.linalg.norm(back - uv, axis=1) < 1.5)
     )
+    # Estimate on the far half when the current image has enough support.
+    if cfg.background_flow and not current.camera.baseline and keep.sum() >= 2 * cfg.min_inliers:
+        distant = keep & (xyz[:, 2] >= np.median(xyz[keep, 2]))
+        fit = solve(xyz[distant], nxt[distant], current.camera, cfg.min_inliers)
+        if fit is not None and angle(fit.pose) < 0.8:
+            fit.background = True
+            return fit
     estimate = solve(xyz[keep], nxt[keep], current.camera, cfg.min_inliers)
     if estimate and angle(estimate.pose) < 0.8:
         return estimate

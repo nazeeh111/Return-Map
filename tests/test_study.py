@@ -22,6 +22,7 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
     expected = {"input_sha256": "hash", "frames": 100, "route": "tum"}
     revision = study_module.MAIN
     config = asdict(Config(policy="sparse"))
+    del config["background_flow"]
     del config["filter_color"]  # The original engine has no color filter.
     row = {
         "route": "tum",

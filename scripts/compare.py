@@ -29,7 +29,10 @@ def parser():
     p.add_argument("--hz", type=float, required=True)
     p.add_argument("--parallel", action="store_true", help="launch one process per method together")
     p.add_argument(
-        "--methods", nargs="+", choices=(*POLICIES, "orb2", "spz", "filtered"), default=POLICIES
+        "--methods",
+        nargs="+",
+        choices=(*POLICIES, "orb2", "spz", "filtered", "background"),
+        default=POLICIES,
     )
     p.add_argument("--orb-dir", type=Path, default=Path("work/orb-build"))
     p.add_argument("--spz-lib", type=Path)

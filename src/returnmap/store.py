@@ -7,7 +7,9 @@ import hashlib
 import heapq
 import json
 import math
+import os
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -60,6 +62,24 @@ def array(blob, dtype, limit):
     if len(blob) > limit * dtype.itemsize or len(blob) % dtype.itemsize:
         raise ValueError("invalid map payload length")
     return np.frombuffer(blob, dtype)
+
+
+@contextmanager
+def new_output(destination):
+    """Publish a complete sibling file without replacing a concurrent export."""
+    dest = Path(destination)
+    if os.path.lexists(dest):
+        raise FileExistsError(dest)
+    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".return-map-", delete=False) as temp:
+        path = Path(temp.name)
+    try:
+        yield path
+        with path.open("r+b") as f:
+            os.fsync(f.fileno())
+        # An exclusive link also rejects destinations created during rendering.
+        os.link(path, dest)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 class Store:
@@ -357,25 +377,14 @@ class Store:
 
     def backup(self, destination):
         """Publish a consistent standalone SQLite file. Never clobber an existing path."""
-        import os
-        import tempfile
-
-        dest = Path(destination)
-        if dest.exists():
-            raise FileExistsError(dest)
-        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
-            path = Path(temp.name)
-        try:
+        with new_output(destination) as path:
             target = sqlite3.connect(path)
             try:
                 self.db.backup(target, pages=128)
-                if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                    raise ValueError("invalid map backup")
             finally:
                 target.close()
-            os.link(path, dest)
-        finally:
-            path.unlink(missing_ok=True)
+            with Store(path, readonly=True, codec=self.codec) as copy:
+                copy.check()
 
     def _check_events(self):
         """Validate the durable replay cursor, coordinate links and sensor coverage, in order."""
@@ -436,7 +445,7 @@ class Store:
         with self._snapshot():
             status = {k: 0 for k in ("origin", "tracked", "loop", "relocalized", "lost")}
             pressure = [0, 0, 0]
-            segments = frames = evictions = cold = gap = longest = conflicts = 0
+            segments = frames = evictions = cold = gap = longest = conflicts = warnings = 0
             page_peak = queued = appearance_peak = renders = 0
             observed = coverage = uncertainty = peak_wait = 0.0
             last = None
@@ -460,6 +469,7 @@ class Store:
                 queued = max(queued, row["backlog"])
                 appearance_peak = max(appearance_peak, row["appearance_bytes"])
                 conflicts += row["conflicts"]
+                warnings += int(bool(row.get("depth_warning")))
                 evictions += int(row["evicted"] is not None)
                 cold += int(row["cold"] and row["candidate"] is not None)
                 if row["fidelity"] is not None:
@@ -476,6 +486,7 @@ class Store:
                 "cold_matches": cold,
                 "corrections": self.scalar("SELECT count(*) FROM corrections"),
                 "conflicting_depth_updates": conflicts,
+                "motion_warnings": warnings,
                 "mean_valid_input_fraction": observed / frames if frames else None,
                 "mean_pose_uncertainty": uncertainty / posed if posed else None,
                 "renders": renders,

@@ -151,5 +151,12 @@ if (process.argv[2]) test("inspector follows exported losses, cold returns and s
     assert.match(get("detail").textContent,/Rejected page/);
     assert.ok(get("pose").childNodes.some(n=>n.textContent==="Rejected inliers"));
   }
+  const warning=data.events.find(e=>e.depth_warning);
+  if(warning){
+    get("scrub").value=warning.frame-1;get("scrub").oninput();pending();
+    assert.equal(get("status").textContent,"Motion uncertain");
+    assert.match(get("detail").textContent,/no geometry update/);
+    assert.ok(get("match").childNodes.some(n=>n.textContent==="Motion support"));
+  }
   get("closer").onclick();get("farther").onclick();get("fit").onclick();pending();
 });

@@ -15,7 +15,7 @@ import numpy as np
 
 from .geometry import transform
 from .model import SPLAT, disk_bytes
-from .store import Store, decode, pack
+from .store import Store, decode, new_output, pack
 
 
 def _pages(store, stride=1):
@@ -30,7 +30,7 @@ def _pages(store, stride=1):
 
 def export_ply(store, destination):
     """Write one page at a time in corrected world coordinates, including conflict counts."""
-    with Path(destination).open("xb") as stream:
+    with new_output(destination) as temp, temp.open("wb") as stream:
         n = (
             store.scalar("""SELECT coalesce(sum(CASE WHEN length(a.data)>0 THEN length(a.data)
                             ELSE length(b.data) END),0) FROM appearance a JOIN appearance b
@@ -62,7 +62,7 @@ end_header
 
 
 def export_csv(store, destination):
-    with Path(destination).open("x", newline="", encoding="utf-8") as out:
+    with new_output(destination) as temp, temp.open("w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
         writer.writerow(
             ["frame", "segment", "time", "page", "status"]
@@ -150,6 +150,11 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
                 "camera",
                 "inliers",
                 "uncertainty",
+                "depth_warning",
+                "motion_support",
+                "motion_overlap",
+                "motion_nearer",
+                "motion_farther",
                 "conflict",
                 "conflicts",
                 "backlog",
@@ -245,9 +250,8 @@ def export(path, destination, kind=None):
             return
         store.db.execute("BEGIN")
         if kind == "html":
-            content = document(snapshot(store))
-            with dest.open("x", encoding="utf-8") as out:
-                out.write(content)
+            with new_output(dest) as temp:
+                temp.write_text(document(snapshot(store)), encoding="utf-8")
         elif kind == "ply":
             export_ply(store, dest)
         elif kind == "csv":
