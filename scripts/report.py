@@ -22,6 +22,7 @@ ROUTES = {
     "bedroom": "Redwood Bedroom",
 }
 NAMES = {
+    "background": "Background flow",
     "orb2": "ORB-SLAM2",
     "spz": "SPZ codec",
     "paging": "Response ranking",
@@ -101,6 +102,9 @@ def journey(name, runs):
         note = "SPZ control"
     if name.endswith("-color"):
         note = "Color control"
+    motion = name.endswith("-background") or name == "walk-paced"
+    if motion:
+        note = "Background flow"
     if hz == 10:
         note = "Stress test"
     title = f"{rate} · {note}"
@@ -108,6 +112,8 @@ def journey(name, runs):
     if hz and hz < 1:
         summary += f" The source was slowed to one pair every {1 / hz:g} seconds."
     body = f"<p>{summary}</p>" + legend("Pose", "Lost", "Dropped")
+    if motion:
+        body += "<p>Walking RPY informed the RGB-D repair. This is a diagnostic comparison. On a motion warning, the tracker reports an uncertain pose and freezes geometry. Check pose error alongside continuity.</p>"
     primary = []
     cold = []
     quality = []
@@ -162,6 +168,7 @@ def journey(name, runs):
                 label,
                 cell(m["peak_waiting"]),
                 cell(m.get("pressure_frames")),
+                *([cell(m["motion_warnings"])] if motion else []),
                 cell(m["over_deadline"]),
                 stat(m, "latency_ms", 0, "p50"),
                 stat(m, "latency_ms", 0, "p99"),
@@ -204,7 +211,9 @@ def journey(name, runs):
     )
     body += table(
         "Latency and pressure",
-        "Method|Peak queue|Pressure frames|Over 100 ms|p50 ms|p99 ms|Wait p95 ms|Mean CPU ms|Total s",
+        "Method|Peak queue|Pressure frames"
+        + ("|Motion warnings" if motion else "")
+        + "|Over 100 ms|p50 ms|p99 ms|Wait p95 ms|Mean CPU ms|Total s",
         cost,
     )
     body += table(
@@ -363,12 +372,13 @@ def limited(data):
         body += "<p>Only the selected place is scored, within 7 m. No attitude reference is available.</p>"
     body += table(
         "After eviction",
-        "Method|Correct cold|Wrong|Warm|Refused|Projected fits|Correct projected|Coverage per query %|PSNR dB|p95 ms|RAM MiB",
+        "Method|Correct cold|Wrong|Unscored|Warm|Refused|Projected fits|Correct projected|Coverage per query %|PSNR dB|p95 ms|RAM MiB",
         [
             [
                 method(k),
                 outcome(r["correct_cold"], n),
                 cell(r["wrong_accepts"]),
+                cell(r.get("unscored_accepts", 0)),
                 cell(r["warm_choices"]),
                 cell(r["abstained"]),
                 cell(r["projected_verified"]),
@@ -389,8 +399,12 @@ def limited(data):
             [
                 method(k),
                 cell(data["later_queries"]),
-                cell(r["novel"]),
-                cell(r["novel_accepts"]),
+                cell(None if r.get("distance_unscored") == data["later_queries"] else r["novel"]),
+                cell(
+                    None
+                    if r.get("distance_unscored") == data["later_queries"]
+                    else r["novel_accepts"]
+                ),
                 cell(r.get("later", {}).get("later_verified")),
                 cell(r.get("later", {}).get("wrong_pose")),
                 outcome(r["later"]["cold_recoveries_on_opportunities"], data["opportunities"])
@@ -401,6 +415,16 @@ def limited(data):
             for k, r in rows.items()
         ],
     )
+    if data.get("background_flow"):
+        prefix = data["prefix_summary"]
+        baseline = rows["balanced"]
+        if baseline.get("missing_page_references"):
+            body += f"<p>The 30 ms timestamp rule left {baseline['missing_page_references']} page origin without a reference pose. Matches to that origin remain unscored. No distance to the entire map can be certified on {baseline['distance_unscored']} later queries. Opportunity counts use only observed reference poses.</p>"
+        body = (
+            f"<p>Diagnostic rerun with background flow. The original prefix tracked 18 of 216 frames and never evicted a page. This prefix tracked {prefix['posed']} of {prefix['receipts']} frames, with {prefix['motion_warnings']} warning frames and {prefix['evictions']} evictions. All three search methods use the same rebuilt map.</p>"
+            + body
+        )
+        return "Recovery", "64 anchors · motion repair", body
     return "Recovery", "64 anchors · local projection", body
 
 
@@ -527,9 +551,79 @@ def verify(kind, data):
     return "Checks", "Correction rollback", body
 
 
+def overview(groups):
+    """Link one full matched comparison per route and rate, keeping reruns separate."""
+    trials, returns = [], []
+    for name, group in groups.items():
+        data = group["data"]
+        route = group["route"]
+        link = f'<td><a href="#{name}">{ROUTES[route]}</a></td>'
+        if group["kind"] == "journey" and name.endswith(("-fast", "-extra", "-final", "-long")):
+            row = next(run for run in data if run["method"] == "balanced")
+            m = row["metrics"]
+            trials.append(
+                [
+                    link,
+                    cell(row["hz"], 1),
+                    outcome(sum(r["metrics"]["completed"] for r in data), len(data)),
+                    cell(m["completed"]),
+                    ratio(m["tracked"], m["offered"], m["lost"]),
+                    cell(m["dropped"]),
+                    stat(m, "latency_ms", 0, "p95"),
+                    cell(m["peak_rss_bytes"], 1, 1 / MIB),
+                    cell(m["online_ate_m"] if m["completed"] else None, 3),
+                ]
+            )
+        if group["kind"] == "no_eviction":
+            returns.append([link, cell("No eviction")] + [cell(None)] * 7)
+        if group["kind"] == "limited" and not data.get("background_flow"):
+            baseline, guided = (data["methods"][key] for key in ("balanced", "guided"))
+            order = (baseline, guided)
+            returns.append(
+                [link]
+                + [outcome(row["correct_cold"], row["withheld"]) for row in order]
+                + [
+                    outcome(row["later"]["cold_recoveries_on_opportunities"], data["opportunities"])
+                    if "later" in row
+                    else cell(None)
+                    for row in order
+                ]
+                + [cell(guided.get("later", {}).get("wrong_pose"))]
+                + [cell(row["coverage_per_withheld"], 1, 100) for row in order]
+                + [stat(guided, "held_through_render_ms", 0, "p95")]
+            )
+    if not (trials or returns):
+        return []
+    body = (
+        '<div class="head"><h1>All recordings</h1><small>Continuity and cold returns</small></div>'
+    )
+    if trials:
+        body += "<p>Open a route for all methods. The first count shows how many methods completed that route at that rate. The remaining columns describe the balanced tracker. Only complete runs show trajectory error here. The working budget was 96 MiB. Process RAM can exceed it.</p>"
+        body += legend("Pose", "Lost", "Dropped")
+        body += table(
+            "Matched journeys",
+            "Route|Hz|Methods finished|Complete|Posed|Dropped|p95 ms|RAM MiB|ATE m",
+            trials,
+        )
+        body += "<p>The 0.2 and 0.4 Hz feeds slow the source. The 10 Hz feed stresses admission. The comparison uses the 11-method runs for Lounge, KITTI and the additional recordings. The Bedroom endurance trial used ten methods. Earlier runs and repairs have separate panels in Journeys.</p>"
+    if returns:
+        body += table(
+            "Same map, 64 anchors per page",
+            "Route|Held base|Held guided|Later base|Later guided|Later wrong guided|Base %|Guided %|Guided p95 ms",
+            returns,
+        )
+        body += "<p>Base uses one pass. Held counts correct recoveries of withheld neighbors. Later counts recoveries after a departure and return. Wrong includes all later wrong acceptances. A dash means no eligible return or no reference. Percentages show mean render coverage over all held queries, counting failed attempts as zero. The time includes decoding, search and any rendering. Guided search can spend more CPU time and RAM on the same map.</p>"
+        body += "<p>Karlsruhe uses a 7 m proximity check. The walking RPY prefix failed before eviction. Its diagnostic rerun appears separately under Recovery.</p>"
+    return [
+        '<section id="overview" data-family="Overview" data-route="All recordings" data-name="Continuity and cold returns" data-code="overview">'
+        + body
+        + "</section>"
+    ]
+
+
 def render(bundle):
     groups = bundle["groups"]
-    blocks = []
+    blocks = overview(groups)
     for name, g in groups.items():
         kind, route, data = g["kind"], g["route"], g["data"]
         if kind == "journey":

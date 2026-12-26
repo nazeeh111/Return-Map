@@ -49,7 +49,20 @@ test("filters reach every panel and numeric sort keeps missing measurements last
   const document={getElementById:id=>nodes[id],createElement:make,
     querySelectorAll:selector=>selector==="main section"?panels:selector==="table"?[table]:[]};
   const script=html.match(/<script>([\s\S]+?)<\/script>/)[1];
-  vm.runInNewContext(script,{document,Option:class{constructor(text,value){this.textContent=text;this.value=value}}});
+  const events={};
+  const window={location:{hash:""},addEventListener(type,fn){events[type]=fn}};
+  vm.runInNewContext(script,{window,document,Option:class{constructor(text,value){this.textContent=text;this.value=value}}});
+  assert.equal(panels[0].id,"overview");
+  assert.equal(panels.filter(p=>!p.hidden)[0].id,"overview");
+  const links=Array.from(panels[0].body.matchAll(/href="#([^"]+)"/g),m=>m[1]);
+  assert.ok(links.includes("limited-walk"));
+  assert.ok(!links.includes("limited-walk-repair"));
+  for(const id of [...links, "overview"]){
+    window.location.hash="#"+id;
+    events.hashchange();
+    assert.deepEqual(panels.filter(p=>!p.hidden).map(p=>p.id),[id]);
+    assert.equal(nodes.trial.value,id);
+  }
   const seen=new Set();
   for(const button of nodes.families.children) {
     button.onclick();

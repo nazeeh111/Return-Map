@@ -172,7 +172,17 @@ CPU runs on a shared Apple Silicon host. Peak RAM is process RSS. VRAM was unmea
       };
     });
   }
-  chooseFamily(category);
+  function openPanel() {
+    const key=window.location.hash.slice(1) || panels[0].id;
+    const panel=panels.find(p=>p.id===key) || panels[0];
+    chooseFamily(panel.dataset.family);
+    route.value=panel.dataset.route;
+    chooseRoute();
+    trial.value=panel.id;
+    show();
+  }
+  window.addEventListener("hashchange",openPanel);
+  openPanel();
   byId("filters").hidden=false;
 })();
 </script>

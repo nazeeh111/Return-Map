@@ -133,21 +133,27 @@ def predict(store, source, created, cold, stop, delta, guided=False, *, later=No
 def score(rows, created, cold, ref, route):
     indoor = route in (*TUM, "lounge", "bedroom")
     xyz = np.array([ref[i][:3, 3] for i in created.values() if i in ref])
-    if len(xyz) != len(created):
-        raise ValueError("missing prefix reference poses")
-    positives = [r for r in rows if r["source"] and r["input"] in ref]
-    later = [r for r in rows if not r["source"] and r["input"] in ref]
+    # Count all predictions. An unmatched timestamp cannot turn a response
+    # into a hit, an incorrect pose, or a refusal. Nor can we certify a query
+    # far from every mapped page if even one page has no reference.
+    missing_origins = len(created) - len(xyz)
+    positives = [r for r in rows if r["source"]]
+    later = [r for r in rows if not r["source"]]
+    comparable = [r for r in later if not missing_origins and r["input"] in ref]
     far = [
         r
-        for r in later
+        for r in comparable
         if np.min(np.linalg.norm(xyz - ref[r["input"]][:3, 3], axis=1)) > (2.0 if indoor else 40.0)
     ]
     hardest = sorted(far, key=lambda r: -r["similarity"])[:20]
     correct = []
-    wrong = warm = 0
+    wrong = warm = unscored = 0
     for r in positives:
         p = r["page"]
         if not p:
+            continue
+        if r["input"] not in ref or created[p] not in ref:
+            unscored += 1
             continue
         truth = inverse(ref[created[p]]) @ ref[r["input"]]
         t, a = pose_error(r["local"], truth)
@@ -167,6 +173,9 @@ def score(rows, created, cold, ref, route):
         "withheld": len(positives),
         "correct_cold": len(correct),
         "wrong_accepts": wrong,
+        "unscored_accepts": unscored,
+        "missing_page_references": missing_origins,
+        "distance_unscored": len(later) - len(comparable),
         "warm_choices": warm,
         "abstained": sum(r["page"] is None for r in positives),
         "novel": len(far),

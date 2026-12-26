@@ -247,3 +247,42 @@ def test_failed_prefix_is_never_credited_as_queries(study_module):
     ):
         with pytest.raises(ValueError):
             study_module.check_group("limited-walk", dict(failed, **values), expected)
+
+
+def test_background_motion_runs_keep_the_initial_failure_and_their_own_config(study_module):
+    plan = study_module.inventory()
+    assert plan["limited-walk"][0] == "no_eviction"
+    assert plan["limited-walk-repair"][:3] == ("limited", "walk", study_module.MOTION)
+    assert plan["walk-paced"][3:] == (0.2, {"balanced", "background"})
+    for method in ("background", "balanced"):
+        config = asdict(Config(background_flow=method == "background"))
+        study_module.check_config(config, method, study_module.MOTION)
+        with pytest.raises(ValueError, match="configuration"):
+            study_module.check_config(
+                config, "balanced" if method == "background" else "background", study_module.MOTION
+            )
+
+
+def test_recovered_motion_prefix_requires_supported_evictions(study_module):
+    summary = {
+        "segments": 1,
+        "receipts": 216,
+        "posed": 216,
+        "motion_warnings": 15,
+        "evictions": 19,
+        "peak_resident_pages": 3,
+        "status": {"origin": 1, "tracked": 215, "loop": 0, "relocalized": 0, "lost": 0},
+    }
+    data = {"background_flow": True, "cold_pages": 19, "prefix_summary": summary}
+    study_module.check_motion_prefix(data)
+    for values in (
+        {"motion_warnings": 217},
+        {"posed": 215},
+        {"evictions": 0},
+        {"receipts": 215},
+        {"segments": 2},
+    ):
+        with pytest.raises(ValueError, match="prefix"):
+            study_module.check_motion_prefix(dict(data, prefix_summary={**summary, **values}))
+    with pytest.raises(ValueError, match="prefix"):
+        study_module.check_motion_prefix(dict(data, cold_pages=0))

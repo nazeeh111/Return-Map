@@ -118,6 +118,18 @@ The frozen walking RPY run had no cold page and stopped before querying. Keep th
 python scripts/limited.py walk "$walk" "$walk/groundtruth.txt" work/results/limited-walk --check-empty
 ```
 
+### Moving foreground
+
+The original walking RPY failure is a separate result. Reproduce the diagnostic journey comparisons at revision `40ddbef` in fresh directories. Use the scoring repair revision listed in the study for the limited search, which accounts for missing reference timestamps. Both journey workers use the 240-anchor budget. Only the second enables the RGB-D background fit. Replace `walk` and the paths in the unpaced command with `tum`, `xyz` and `lounge` for the controls. The limited search reads the repaired 64-anchor prefix. No worker receives the pose reference while tracking or querying.
+
+```sh
+python scripts/compare.py walk "$walk" "$walk/groundtruth.txt" work/results/walk-background --hz 0 --parallel --methods balanced background
+python scripts/compare.py walk "$walk" "$walk/groundtruth.txt" work/results/walk-paced --hz 0.2 --parallel --methods balanced background
+python scripts/limited.py walk "$walk" "$walk/groundtruth.txt" work/results/limited-walk-repair --background-flow
+```
+
+Motion warnings count uncertain but posed frames. Inspect the trajectory error and the measured coverage with that count. A warning prevents geometry updates and loop proposals. These runs cannot establish performance across other moving scenes.
+
 ### Reproduce a renderer memory check
 
 Use a trusted unpaced balanced map and its original input directory. This compares numerical outputs, including unknown regions, in a fresh process. Run the same script with the indicated version of Return Map installed in each environment.
@@ -242,6 +254,8 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
 | `xyz-extra`, `walk-extra`, `kitti05-extra` | Additional fixed 0.2 Hz trials with all eleven settings |
 | `xyz-fast`, `walk-fast`, `kitti05-fast` | The same additional recordings at 10 Hz |
+| `walk-paced`, `ROUTE-background` | Moving foreground check at 0.2 Hz on walking RPY and unpaced on four RGB-D routes |
+| `limited-walk-repair` | Three searches on the repaired walking RPY prefix |
 
 Each group in the published JSON identifies its measured revision. The stereo consistency check, the two correction checks and the failed walking prefix originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
 
@@ -255,6 +269,7 @@ The original scorer used the text matrices as distributed. Some estimated rotati
 python scripts/check_rotations.py work/results lounge "$lounge/lounge_trajectory.log"
 python scripts/check_rotations.py work/results bedroom "$bedroom/bedroom.log"
 python scripts/check_rotations.py work/results kitti "$poses09"
+python scripts/check_rotations.py work/results kitti05 "$poses05"
 ```
 
 Comparisons count predictions, including repeated estimates of the same input by different methods. The sensitivity check covers cold journey matches and accepted independent queries. It does not estimate reference accuracy. ATE compares positions, which are unchanged.

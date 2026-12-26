@@ -8,6 +8,7 @@ import json
 import math
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,10 +21,12 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+MOTION = "40ddbef5b0deb7ebff3dcc2a50f1d7dc380bcdba"
 LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
 # Recorded by scripts/measure.py at each listed clean Git revision. Pin the
 # ordered module digest as well as the commit to reject mixed measurements.
 SOURCE_DIGEST = {
+    MOTION: "6089d225f37d5524561026a43052dd87fe572b646b694ddc2acb1638f7b3e303",
     EXTRA: "f9931a84f4974af4233ba7675fc7b03d76c70b0793fa547016c7a82d7290c39c",
     LIMITED: "f7edf440bb0ac257705dc544e1ccb85d8756e66380dd52894fed435eb5c20cbd",
     DEV: "1b2aca042b65dc4ce14bed7e4219347e6b5113a0a48093d907d75541e535c453",
@@ -108,6 +111,10 @@ def inventory():
         group(route + "-extra", "journey", route, EXTRA, 0.2, FULL)
         group(route + "-fast", "journey", route, EXTRA, 10, FULL)
         group("limited-" + route, "no_eviction" if route == "walk" else "limited", route, EXTRA)
+    group("walk-paced", "journey", "walk", MOTION, 0.2, "balanced background")
+    for route in ("walk", "tum", "xyz", "lounge"):
+        group(route + "-background", "journey", route, MOTION, 0, "balanced background")
+    group("limited-walk-repair", "limited", "walk", MOTION)
     group("stereo-check", "stereo", "kitti", GUIDED)
     return result
 
@@ -172,7 +179,12 @@ def check_source(data, expected, revision, *, reference):
 
 
 def check_config(cfg, method, version, memory=96):
-    policy = {"orb2": "sparse", "spz": "balanced", "filtered": "balanced"}.get(method, method)
+    policy = {
+        "orb2": "sparse",
+        "spz": "balanced",
+        "filtered": "balanced",
+        "background": "balanced",
+    }.get(method, method)
     target = {
         "policy": policy,
         "memory_mib": memory,
@@ -193,7 +205,9 @@ def check_config(cfg, method, version, memory=96):
         "far": 70,
         "latency_ms": 100,
     }
-    if version in (COLOR, EXTRA):
+    if version == MOTION:
+        target["background_flow"] = method == "background"
+    if version in (COLOR, EXTRA, MOTION):
         target["filter_color"] = method == "filtered"
     require(cfg == target, "wrong method or configuration")
 
@@ -295,6 +309,22 @@ def check_recovery(data, route, frames):
         )
 
 
+def check_motion_prefix(data):
+    summary = data["prefix_summary"]
+    counts(summary, "receipts", "posed", "motion_warnings", "evictions", "peak_resident_pages")
+    status = summary["status"]
+    counts(status, "origin", "tracked", "loop", "relocalized", "lost")
+    require(
+        data["background_flow"] is True
+        and summary["segments"] == 1
+        and sum(status.values()) == summary["receipts"] == PREFIX["walk"] // 2
+        and summary["motion_warnings"] <= summary["posed"] == summary["receipts"] - status["lost"]
+        and summary["peak_resident_pages"] == 3
+        and 0 < data["cold_pages"] <= summary["evictions"] <= summary["posed"],
+        "invalid background-flow prefix",
+    )
+
+
 def check_limited(data, route, frames):
     methods = data["methods"]
     order = ["balanced", "mutual", "guided"]
@@ -337,8 +367,20 @@ def check_limited(data, route, frames):
             "novel",
             "novel_accepts",
         )
+        if data.get("background_flow"):
+            counts(row, "unscored_accepts", "missing_page_references", "distance_unscored")
+            require(
+                row["missing_page_references"] <= data["cold_pages"] + 3
+                and row["distance_unscored"] + row["novel"] <= total
+                and (not row["missing_page_references"] or row["distance_unscored"] == total),
+                "distance needs a complete reference",
+            )
         require(
-            row["correct_cold"] + row["wrong_accepts"] + row["warm_choices"] + row["abstained"]
+            row["correct_cold"]
+            + row["wrong_accepts"]
+            + row["warm_choices"]
+            + row["abstained"]
+            + row.get("unscored_accepts", 0)
             == row["withheld"]
             == methods["balanced"]["withheld"]
             > 0
@@ -451,6 +493,12 @@ def check_journey(runs, expected, version, hz, methods):
                 "missing feeder measurement",
             )
             continue
+        if version == MOTION:
+            counts(m, "motion_warnings")
+            require(
+                m["motion_warnings"] <= (m["tracked"] if cfg["background_flow"] else 0),
+                "unexpected motion warnings",
+            )
         counts(m, "cold_correct", "cold_wrong", "cold_unscored", "cold_accepted")
         require(
             m["cold_correct"] + m["cold_wrong"] + m["cold_unscored"] == m["cold_accepted"],
@@ -601,7 +649,11 @@ def check_group(name, data, expected):
                 "retained slots or query count differs",
             )
             require(
-                row["correct_cold"] + row["warm_choices"] + row["wrong_accepts"] + row["abstained"]
+                row["correct_cold"]
+                + row["warm_choices"]
+                + row["wrong_accepts"]
+                + row["abstained"]
+                + row.get("unscored_accepts", 0)
                 == row["withheld"],
                 "unaccounted query",
             )
@@ -666,6 +718,10 @@ def check_group(name, data, expected):
     elif kind == "recovery":
         check_recovery(data, route, expected["frames"])
     elif kind == "limited":
+        if revision == MOTION:
+            check_motion_prefix(data)
+        else:
+            require(not data.get("background_flow"), "unexpected motion repair")
         check_limited(data, route, expected["frames"])
 
 
@@ -700,6 +756,18 @@ def collect(root, partial=False):
         if partial and not file.exists():
             continue
         data = json.loads(file.read_text())
+        if kind == "limited" and version == MOTION:
+            path = file.with_name("common.rmap")
+            require(data["shared_map_sha256"] == file_digest(path), "different repaired map")
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                summary = data["prefix_summary"]
+                totals = db.execute(
+                    "SELECT count(*),count(page),(SELECT count(*) FROM poses) FROM events"
+                ).fetchone()
+                require(
+                    totals == (summary["receipts"], summary["posed"], data["cold_pages"] + 3),
+                    "repaired prefix map differs",
+                )
         if kind == "no_eviction":
             db = sqlite3.connect(
                 file.with_name("common.rmap").resolve().as_uri() + "?mode=ro", uri=True

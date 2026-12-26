@@ -178,3 +178,37 @@ def test_all_kitti_sequences_use_camera_poses_and_outdoor_threshold(tmp_path, sc
     }
     assert retention.score([measurement], {1: 0}, {1}, poses, route)["correct_cold"] == 1
     assert retention.score([measurement], {1: 0}, {1}, poses, "walk")["wrong_accepts"] == 1
+
+
+def test_missing_origin_keeps_accepted_queries_without_claiming_distant_negatives(scoring):
+    _, retention = scoring
+
+    def prediction(i, source, page):
+        return {
+            "input": i,
+            "source": source,
+            "page": page,
+            "local": np.eye(4),
+            "similarity": 0.8,
+            "retrieval_ms": 2.0,
+            "through_render_ms": 5.0,
+            "fidelity": {"coverage": 0.5, "depth_rmse_m": 0.1, "psnr_db": 17.0},
+        }
+
+    ref = {i: np.eye(4) for i in (1, 2, 3, 8)}
+    ref[8][0, 3] = 12
+    rows = [
+        prediction(1, 1, 1),
+        prediction(3, 2, 2),
+        prediction(5, 2, 2),
+        prediction(7, 2, None),
+        prediction(8, None, 1),
+    ]
+    result = retention.score(rows, {1: 0, 2: 2}, {1, 2}, ref, "walk")
+    assert result["withheld"] == result["held_retrieval_ms"]["n"] == 4
+    assert result["unscored_accepts"] == 2
+    assert result["wrong_accepts"] == result["novel"] == result["novel_accepts"] == 0
+    assert result["correct_cold"] == result["abstained"] == 1
+    assert result["missing_page_references"] == result["distance_unscored"] == 1
+    assert result["coverage_per_withheld"] == 0.5 / 4
+    assert result["later_retrieval_ms"]["n"] == 1
