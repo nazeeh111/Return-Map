@@ -620,6 +620,17 @@ def check_journey(runs, expected, version, hz, methods):
             "schedule mismatch",
         )
         require(m["entire_route"] and m["offered"] == n, "partial trace")
+        duration = row["duration_s"]
+        startup = row["result"]["startup_s"] if row["method"] == "orb2" else 0
+        window = (n - 1) / hz if hz else 0
+        require(
+            math.isfinite(duration)
+            and duration > 0
+            and math.isfinite(startup)
+            and startup >= 0
+            and duration >= startup + window,
+            "duration cannot contain the measured startup and arrival schedule",
+        )
         require(
             m["tracked"] + m["lost"] == m["processed"] == n - m["dropped"],
             "offer accounting mismatch",
@@ -635,7 +646,8 @@ def check_journey(runs, expected, version, hz, methods):
             "inconsistent queue or target",
         )
         require(
-            m["peak_rss_bytes"] > 0 and row["vram_peak_bytes"] is None,
+            m["peak_rss_bytes"] == row["result"]["peak_rss_bytes"] > 0
+            and row["vram_peak_bytes"] is None,
             "unsupported memory measurement",
         )
         if row["method"] == "orb2":

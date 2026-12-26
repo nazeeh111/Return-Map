@@ -38,7 +38,8 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
         "config": config,
         "render_every": 0,
         "vram_peak_bytes": None,
-        "result": {"separate_feeder_peak_bytes": 32},
+        "duration_s": 12,
+        "result": {"separate_feeder_peak_bytes": 32, "startup_s": 1.5, "peak_rss_bytes": 10},
         "metrics": {
             "offered": 100,
             "tracked": 90,
@@ -60,6 +61,15 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
         study_module.check_journey([row], expected, revision, 10, {"orb2"})
 
     verify()
+    for duration in (11, float("inf"), float("nan")):
+        row["duration_s"] = duration
+        with pytest.raises(ValueError, match="duration"):
+            verify()
+    row["duration_s"] = 12
+    row["result"]["peak_rss_bytes"] = 11
+    with pytest.raises(ValueError, match="memory"):
+        verify()
+    row["result"]["peak_rss_bytes"] = 10
     row["config"]["policy"] = "guided"
     with pytest.raises(ValueError, match="configuration"):
         verify()
@@ -197,7 +207,14 @@ def test_published_report_matches_the_plan(study_module):
     if not path.is_file():
         pytest.skip("full benchmark is not bundled in this development revision")
     bundle = json.loads(path.read_text())
-    study_module.validate(bundle)
+    from release import check_study
+
+    check_study(bundle)
+    comparison = bundle["groups"]["kitti-final"]
+    shared = comparison.pop("common_poses")
+    with pytest.raises(ValueError, match="missing shared frames"):
+        check_study(bundle)
+    comparison["common_poses"] = shared
     render = deepcopy(bundle["groups"]["render-lounge"]["data"])
     render["methods"]["banded"][1]["sha256"] = "0" * 64
     with pytest.raises(ValueError, match="different rendered"):

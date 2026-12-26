@@ -88,6 +88,18 @@ test("filters reach every panel and numeric sort keeps missing measurements last
 });
 
 
+test("external worker costs distinguish the feeder, startup and shutdown",()=>{
+  for(const {body} of panels.filter(p=>p.dataset.family==="Journeys" && p.body.includes("ORB-SLAM2"))) {
+    assert.match(body,/separate input process peaked at [\d,.]+ MiB/);
+    assert.match(body,/Startup took [\d,.]+ s/);
+    assert.match(body,/final processing and shutdown/);
+  }
+  const drive=panels.find(p=>p.id==="kitti05-extra");
+  if(drive) {
+    assert.match(drive.body,/13,800\.0 s between the first and last/);
+  }
+});
+
 test("Lounge separates the known failure and both coverage denominators",()=>{
   const recovery = panels.find(p=>p.id==="recovery-lounge");
   assert.ok(recovery);

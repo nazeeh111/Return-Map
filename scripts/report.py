@@ -245,11 +245,24 @@ def journey(name, runs, shared=None):
         "Method|Anchors|Keyframes|Thumbnails|Fine|Coarse|Receipts|Disk KiB / offer",
         disk,
     )
-    body += (
-        "<p>Storage includes SQLite overhead in the total. Keyframes here are depth and intensity probes with calibration. ORB-SLAM2 runs with no map limit. Its peak RAM includes the vocabulary and excludes the separate feeder.</p>"
-        if any(r["method"] == "orb2" for r in runs)
-        else ""
-    )
+    body += "<p>Total storage includes SQLite overhead. Keyframes here are depth and intensity probes with calibration.</p>"
+    external = next((r for r in runs if r["method"] == "orb2"), None)
+    if external is not None:
+        startup = external["result"]["startup_s"]
+        feeder = external["result"]["separate_feeder_peak_bytes"] / MIB
+        body += (
+            "<p><b>ORB-SLAM2</b> runs with no map limit. Its RAM peak includes the vocabulary. "
+            f"The separate input process peaked at {feeder:,.2f} MiB. Startup took {startup:,.1f} s."
+        )
+        if hz:
+            window = (n - 1) / hz
+            outside = external["duration_s"] - startup - window
+            body += (
+                f" After subtracting startup and the {window:,.1f} s between the first and last "
+                f"scheduled offers, {outside:,.1f} s remain. This includes setup, final processing "
+                "and shutdown. Per-frame latency ends when a pose or loss is returned."
+            )
+        body += "</p>"
     return "Journeys", title, body
 
 

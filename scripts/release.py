@@ -255,10 +255,18 @@ def sums(folder):
     return "".join(f"{digest(folder / name)}  {name}\n" for name in sorted(ASSETS))
 
 
+def check_study(bundle):
+    """Published comparisons must include the shared-frame checks from the private traces."""
+    validate(bundle)
+    for name, group in bundle["groups"].items():
+        if group["kind"] == "journey" and len(group["data"]) > 1:
+            require("common_poses" in group, f"missing shared frames for {name}")
+
+
 def assemble(demo, dist, out):
     check_demo(demo, revision())
     bundle = json.loads((ROOT / "docs" / "results.json").read_text())
-    validate(bundle)
+    check_study(bundle)
     out.mkdir(parents=True, exist_ok=False)
     for name in ASSETS:
         if name == "results.html":
@@ -297,7 +305,7 @@ def check_release(folder):
     for name in ("LICENSE", "NOTICE.md", "docs/results.json"):
         require((folder / Path(name).name).read_bytes() == files[name], "published text differs")
     bundle = json.loads((folder / "results.json").read_text())
-    validate(bundle)
+    check_study(bundle)
     require(
         render(bundle) == (folder / "results.html").read_text(encoding="utf-8"),
         "report differs from results",
