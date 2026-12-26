@@ -37,6 +37,12 @@ Foreground occlusion can change with viewpoint. The guided pass needs at least 4
 
 Use `--policy guided` for the same fallback during streaming relocalization. It sits outside routine odometry and loop proposals, and is disabled under queue pressure. Wider search trades more verification time for a chance to recover without adding retained observations. Use `--no-guided` to restrict a read-only query to the first pass.
 
+## Stereo motion
+
+The optional `--stereo-flow` or `Config(stereo_flow=True)` initializes a small left-to-right patch search at the estimated disparity of each sparse feature. A failed track, high patch residual, vertical displacement of at least half a pixel or a disparity change of at least one pixel preserves the original range. The dense disparity image, occlusion probe, feature count and record layout stay unchanged. A page can still differ if odometry changes the selected keyframes.
+
+Temporal PnP starts from the usual RANSAC and least-squares estimate. Up to four reweighted updates use a Cauchy loss with a 0.7 pixel scale. An increasing cost, singular system or large update stops refinement. The extent, inlier, reprojection and depth checks still apply. This adds transient work within the preprocessing and optimization reservations. It stores no right image after processing and no additional descriptor per anchor.
+
 ## Moving foreground
 
 For registered RGB-D input, `--background-flow` or `Config(background_flow=True)` tries the farther half of forward/backward-consistent optical tracks first. The full fit remains available when that estimate fails. This favors a distant static background when a closer object fills the camera. Distant surfaces can also move. The method can be less accurate on ordinary scenes and has no effect on stereo.

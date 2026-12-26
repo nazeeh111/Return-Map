@@ -138,8 +138,11 @@ class Config:
     latency_ms: float = 100.0
     filter_color: bool = False
     background_flow: bool = False
+    stereo_flow: bool = False
 
     def __post_init__(self):
+        if type(self.stereo_flow) is not bool:
+            raise ValueError("stereo_flow must be boolean")
         if type(self.background_flow) is not bool:
             raise ValueError("background_flow must be boolean")
         if type(self.filter_color) is not bool:

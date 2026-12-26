@@ -31,7 +31,7 @@ def parser():
     p.add_argument(
         "--methods",
         nargs="+",
-        choices=(*POLICIES, "orb2", "spz", "filtered", "background"),
+        choices=(*POLICIES, "orb2", "spz", "filtered", "background", "stereo-flow"),
         default=POLICIES,
     )
     p.add_argument("--orb-dir", type=Path, default=Path("work/orb-build"))

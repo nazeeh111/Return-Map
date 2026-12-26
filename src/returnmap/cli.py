@@ -87,6 +87,12 @@ def parser():
         default=None,
         help="experimental RGB-D tracking with more distant correspondences in moving scenes",
     )
+    r.add_argument(
+        "--stereo-flow",
+        action="store_true",
+        default=None,
+        help="refine sparse stereo disparities and reduce the influence of high-error tracks",
+    )
     r.add_argument("--latency-ms", type=float)
     r.add_argument("--policy", choices=POLICIES)
     for name, helptext in [

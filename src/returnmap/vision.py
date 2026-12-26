@@ -78,6 +78,39 @@ def stereo_depth(left, right, camera):
     return np.divide(camera.fx * camera.baseline, d, out=np.zeros_like(d), where=d >= 1.0)
 
 
+def _stereo_landmarks(left, right, uv, z, camera):
+    """Correct sparse disparities only where a subpixel patch agrees with stereo."""
+    # Preserve the separate dense evidence used by the probe and renderer.
+    k = camera.fx * camera.baseline
+    start = k / z
+    target = uv.copy()
+    target[:, 0] -= start
+    measured, ok, err = cv2.calcOpticalFlowPyrLK(
+        left,
+        right,
+        uv,
+        target,
+        winSize=(11, 11),
+        maxLevel=0,
+        flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
+        criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.01),
+    )
+    if measured is None:
+        return z
+    d = uv[:, 0] - measured[:, 0]
+    good = (
+        (ok.ravel() == 1)
+        & (err.ravel() < 16)
+        & (np.abs(measured[:, 1] - uv[:, 1]) < 0.5)
+        & (np.abs(d - start) < 1)
+        & (d >= 1)
+        & (measured[:, 0] >= 0)
+    )
+    out = z.copy()
+    out[good] = k / d[good]
+    return out
+
+
 def observe(frame: Frame, cfg: Config):
     frame.validate(cfg.input_pixels)
     cam = frame.camera
@@ -106,7 +139,11 @@ def observe(frame: Frame, cfg: Config):
     feat = np.empty(valid.sum(), ANCHOR)
     if len(feat):
         feat["desc"] = desc[valid]
-        feat["xyz"] = camera.unproject(uv[valid], depth[y[valid], x[valid]])
+        ranges = depth[y[valid], x[valid]]
+        if cfg.stereo_flow and frame.right is not None:
+            good_z = _stereo_landmarks(mono, right, uv[valid], ranges, camera)
+            ranges = np.where((good_z > cfg.near) & (good_z < cfg.far), good_z, ranges)
+        feat["xyz"] = camera.unproject(uv[valid], ranges)
     tiny = cv2.resize(mono, SIGNATURE, interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
     tiny -= tiny.mean()
     tiny /= max(1.0, np.linalg.norm(tiny))
@@ -145,7 +182,43 @@ def choose_anchors(obs, cfg, rivals=()):
     return feat[np.lexsort((-quality, rank))[: cfg.anchors]]
 
 
-def solve(xyz, uv, camera, minimum):
+def _robust_stereo(xyz, uv, camera, r, t):
+    """At most four reweighted updates on the initial temporal PnP inliers."""
+    # Use one Cauchy weight per track, in the pixel units of optical flow.
+    # The Jacobian returned by OpenCV has rvec, tvec in its first 6 columns.
+    x = np.ascontiguousarray(xyz, dtype=np.float64)
+    obs = np.asarray(uv, dtype=np.float64)
+    param = np.r_[r.ravel(), t.ravel()]
+    best = param
+    cost = float("inf")
+    for i in range(5):
+        pixels, jacobian = cv2.projectPoints(x, param[:3], param[3:], camera.K, None)
+        delta = obs - pixels.reshape(-1, 2)
+        squared = np.sum(delta * delta, axis=1) / (0.7**2)
+        trial = float(np.log1p(squared).sum())
+        if not trial < cost:
+            break
+        best, cost = param, trial
+        if i == 4:
+            break
+        weights = np.repeat(1 / (1 + squared), 2)
+        jacobian = jacobian[:, :6]
+        jt = jacobian.T * weights
+        try:
+            step = np.linalg.solve(jt @ jacobian + np.eye(6) * 1e-6, jt @ delta.ravel())
+        except np.linalg.LinAlgError:
+            break
+        if (
+            not np.isfinite(step).all()
+            or np.linalg.norm(step[:3]) > 0.05
+            or np.linalg.norm(step[3:]) > 0.5
+        ):
+            break
+        param = param + step
+    return best[:3].reshape(3, 1), best[3:].reshape(3, 1)
+
+
+def solve(xyz, uv, camera, minimum, *, robust=False):
     if len(uv) < minimum:
         return None
     xyz = np.ascontiguousarray(xyz, np.float32)
@@ -165,6 +238,8 @@ def solve(xyz, uv, camera, minimum):
             return None
         index = ids.ravel()
         r, t = cv2.solvePnPRefineLM(xyz[index], uv[index], camera.K, None, r, t)
+        if robust:
+            r, t = _robust_stereo(xyz[index], uv[index], camera, r, t)
         tcw = np.eye(4)
         tcw[:3, :3] = cv2.Rodrigues(r)[0]
         tcw[:3, 3] = t.ravel()
@@ -217,7 +292,13 @@ def track(previous, current, cfg):
         if fit is not None and angle(fit.pose) < 0.8:
             fit.background = True
             return fit
-    estimate = solve(xyz[keep], nxt[keep], current.camera, cfg.min_inliers)
+    estimate = solve(
+        xyz[keep],
+        nxt[keep],
+        current.camera,
+        cfg.min_inliers,
+        robust=cfg.stereo_flow and current.camera.baseline > 0,
+    )
     if estimate and angle(estimate.pose) < 0.8:
         return estimate
     return None

@@ -252,6 +252,7 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `limited-ROUTE` | Three searches on the same 64-anchor map, eight recordings |
 | `live-ROUTE-MEMORY-MODE` | TUM and Karlsruhe live workers at 48 and 96 MiB in serial and burst modes |
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
+| `restart-lounge`, `restart-kitti` | [Recover an interrupted geometry update](ENGINE.md#force-an-interrupted-geometry-update) using the named recording |
 | `xyz-extra`, `walk-extra`, `kitti05-extra` | Additional fixed 0.2 Hz trials with all eleven settings |
 | `xyz-fast`, `walk-fast`, `kitti05-fast` | The same additional recordings at 10 Hz |
 | `walk-paced`, `ROUTE-background` | Moving foreground check at 0.2 Hz on walking RPY and unpaced on four RGB-D routes |

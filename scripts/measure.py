@@ -177,7 +177,9 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument(
-        "--method", choices=(*POLICIES, "orb2", "spz", "filtered", "background"), required=True
+        "--method",
+        choices=(*POLICIES, "orb2", "spz", "filtered", "background", "stereo-flow"),
+        required=True,
     )
     parser.add_argument("--spz-lib", type=Path, help="trusted local SPZ bridge")
     parser.add_argument("--orb-dir", type=Path, default=Path("work/orb-build"))
@@ -204,9 +206,11 @@ def main():
             "spz": "balanced",
             "filtered": "balanced",
             "background": "balanced",
+            "stereo-flow": "balanced",
         }.get(args.method, args.method),
         filter_color=args.method == "filtered",
         background_flow=args.method == "background",
+        stereo_flow=args.method == "stereo-flow",
         pages=args.pages,
         latency_ms=args.latency_ms,
         anchors=args.anchors,

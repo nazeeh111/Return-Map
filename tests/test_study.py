@@ -22,6 +22,7 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
     expected = {"input_sha256": "hash", "frames": 100, "route": "tum"}
     revision = study_module.MAIN
     config = asdict(Config(policy="sparse"))
+    del config["stereo_flow"]
     del config["background_flow"]
     del config["filter_color"]  # The original engine has no color filter.
     row = {
@@ -201,6 +202,15 @@ def test_published_report_matches_the_plan(study_module):
     render["methods"]["banded"][1]["sha256"] = "0" * 64
     with pytest.raises(ValueError, match="different rendered"):
         study_module.check_renderer(render)
+    restart = bundle["groups"]["restart-kitti"]["data"]
+    for values in (
+        {"read_only_succeeded": True},
+        {"database_changed": False},
+        {"reopened_frames": 19},
+        {"rollback_byte_identical": False},
+    ):
+        with pytest.raises(ValueError, match="recovery evidence"):
+            study_module.check_restart(dict(restart, **values))
     walk = deepcopy(bundle["groups"]["limited-walk-repair"]["data"])
     walk["methods"]["guided"]["novel"] = 1
     with pytest.raises(ValueError, match="distance needs a complete reference"):
@@ -260,6 +270,7 @@ def test_background_motion_runs_keep_the_initial_failure_and_their_own_config(st
     assert plan["walk-paced"][3:] == (0.2, {"balanced", "background"})
     for method in ("background", "balanced"):
         config = asdict(Config(background_flow=method == "background"))
+        del config["stereo_flow"]
         study_module.check_config(config, method, study_module.MOTION)
         with pytest.raises(ValueError, match="configuration"):
             study_module.check_config(

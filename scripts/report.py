@@ -516,6 +516,28 @@ def worker(groups):
 
 
 def verify(kind, data):
+    if kind == "restart":
+        body = "<p>A child process stopped after inserting the frame receipt and before committing it. A deliberately small SQLite cache forced an uncommitted change to disk. Read-only access required rollback. On a copy, recovery restored every byte of the earlier database. An exact retry left the file unchanged.</p>"
+        body += table(
+            "Process interruption during geometry fusion",
+            "Stopped at|Journal bytes|Restored frames|Pages|Next input|After restart|Duplicate retry",
+            [
+                [
+                    cell(data[k])
+                    for k in (
+                        "interrupted_frame",
+                        "initial_journal_bytes",
+                        "durable_frames",
+                        "durable_pages",
+                        "next_status",
+                        "reopened_frames",
+                        "next_retry_duplicate",
+                    )
+                ]
+            ],
+        )
+        body += "<p>The original stopped file and journal were preserved. The check covers process interruption only. Neither storage corruption nor power failure was simulated.</p>"
+        return "Checks", "Interrupted write", body
     if kind == "stereo":
         body = "<p>Both accepts exceeded the original 3 m error threshold. These full-resolution SIFT correspondences test consistency with the stereo images. They do not change the two failures.</p>"
         body += table(

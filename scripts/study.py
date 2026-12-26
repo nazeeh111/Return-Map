@@ -21,6 +21,7 @@ GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
 EXTRA = "96846b3cba0f86383e993e635ec573a371bdd7f9"
+INTERRUPTION = "b96f4818fc69327879316a8a81e2d8da68331e03"
 MOTION_SCORE = "f84b8f873c755553ef64816431959eceb3ff0cfc"
 MOTION = "40ddbef5b0deb7ebff3dcc2a50f1d7dc380bcdba"
 LIMITED = "c0fa3df45ae17fd09f8dc0d5f4afad5e332d7f23"
@@ -39,7 +40,7 @@ SOURCE_DIGEST = {
     COLOR: "4b8dd4c64987f6da1e60000cdb2f705a9943402ab2e840244850aed3915e6598",
 }
 # Scoring-only fix, no change to the mapper or the query code.
-SOURCE_DIGEST[MOTION_SCORE] = SOURCE_DIGEST[MOTION]
+SOURCE_DIGEST[MOTION_SCORE] = SOURCE_DIGEST[INTERRUPTION] = SOURCE_DIGEST[MOTION]
 PREFIX = {
     "xyz": 398,
     "walk": 432,
@@ -84,6 +85,7 @@ def inventory():
         result[name] = (kind, route, version, hz, set(methods.split()) if methods else None)
 
     for route in ("lounge", "kitti"):
+        group("restart-" + route, "restart", route, INTERRUPTION)
         group(route + "-final", "journey", route, COLOR, 0.2, FULL)
         group(route + "-fast", "journey", route, COLOR, 10, FULL)
         group("render-" + route, "renderer", route, EXTRA)
@@ -310,6 +312,30 @@ def check_recovery(data, route, frames):
             math.isclose(row["coverage_per_query"], expected, abs_tol=1e-12),
             "wrong all-query coverage",
         )
+
+
+def check_restart(data):
+    counts(
+        data,
+        "interrupted_frame",
+        "durable_frames",
+        "durable_pages",
+        "reopened_frames",
+        "initial_journal_bytes",
+    )
+    require(
+        data["database_changed"] is True
+        and data["initial_journal_bytes"] > 512
+        and data["read_only_succeeded"] is False
+        and data["read_only_error"] == "SQLITE_READONLY_ROLLBACK"
+        and data["rollback_byte_identical"] is True
+        and data["retry_byte_identical"] is True
+        and data["next_retry_duplicate"] is True
+        and 0 < data["durable_pages"] <= data["durable_frames"] == 17
+        and data["reopened_frames"] == data["interrupted_frame"] == 18
+        and data["next_status"] == "relocalized",
+        "insufficient recovery evidence",
+    )
 
 
 def check_motion_prefix(data):
@@ -614,7 +640,9 @@ def check_group(name, data, expected):
         )
         return
     require(data["route"] == route, "wrong route")
-    check_source(data, expected, revision, reference=kind != "live")
+    check_source(data, expected, revision, reference=kind not in ("live", "restart"))
+    if kind == "restart":
+        return check_restart(data)
     if kind == "live":
         require(
             data["live_module_sha256"]
