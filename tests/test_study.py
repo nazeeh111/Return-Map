@@ -1,8 +1,13 @@
 """Publish complete, matched cohorts. Keep maps and recordings out of result summaries."""
 
+import json
+from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+
+from returnmap import Config
 
 
 @pytest.fixture
@@ -15,17 +20,21 @@ def study_module(monkeypatch):
 
 def test_reject_false_completion_and_rate_mismatch(study_module):
     expected = {"input_sha256": "hash", "frames": 100, "route": "tum"}
+    revision = study_module.MAIN
+    config = asdict(Config(policy="sparse"))
+    del config["filter_color"]  # The original engine has no color filter.
     row = {
         "route": "tum",
-        "revision": "rev",
-        "source_digest": "src",
-        "identity": expected,
+        "revision": revision,
+        "source_digest": study_module.SOURCE_DIGEST[revision],
+        "identity": {"input_sha256": "hash", "route": "tum", "reference_sha256": None},
         "method": "orb2",
         "start": 0,
         "stride": 1,
         "limit": None,
         "hz": 10,
-        "config": {"queue": 2, "latency_ms": 100},
+        "config": config,
+        "render_every": 0,
         "vram_peak_bytes": None,
         "result": {"separate_feeder_peak_bytes": 32},
         "metrics": {
@@ -46,9 +55,13 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
     }
 
     def verify():
-        study_module.check_journey([row], expected, "rev", 10, {"orb2"})
+        study_module.check_journey([row], expected, revision, 10, {"orb2"})
 
     verify()
+    row["config"]["policy"] = "guided"
+    with pytest.raises(ValueError, match="configuration"):
+        verify()
+    row["config"]["policy"] = "sparse"
     row["metrics"]["completed"] = True
     with pytest.raises(ValueError, match="completion"):
         verify()
@@ -57,13 +70,131 @@ def test_reject_false_completion_and_rate_mismatch(study_module):
         verify()
 
 
-def test_refuse_unmatched_retained_costs(study_module):
-    data = {"route": "tum", "anchors_per_page": 240, "delta": 1, "methods": {}}
+@pytest.fixture
+def development(study_module):
+    revision = study_module.MAIN
+    return {
+        "route": "tum",
+        "revision": revision,
+        "source_digest": study_module.SOURCE_DIGEST[revision],
+        "identity": {"route": "tum", "input_sha256": "hash", "reference_sha256": "ref"},
+        "anchors_per_page": 240,
+        "delta": 1,
+        "prefix_frames": 360,
+        "methods": {},
+    }
+
+
+def test_refuse_unmatched_retained_costs(study_module, development):
     for policy in ("balanced", "distinct", "paging"):
-        data["methods"][policy] = {"anchor_bytes": 1024, "appearance_bytes": 768, "withheld": 21}
-    data["methods"]["distinct"]["anchor_bytes"] += 1
+        development["methods"][policy] = {
+            "anchor_bytes": 1024,
+            "appearance_bytes": 768,
+            "withheld": 21,
+        }
+    development["methods"]["distinct"]["anchor_bytes"] += 1
     with pytest.raises(ValueError, match="unequal retained"):
-        study_module.check_group("ret-tum-dev2", data, {})
+        study_module.check_group("ret-tum-dev2", development, development["identity"])
+
+
+@pytest.mark.parametrize(
+    "key,value,match",
+    [
+        ("guided", True, "guided"),
+        ("prefix_frames", 358, "prefix"),
+        ("identity", {"route": "tum"}, "wrong input"),
+        ("source_digest", "foreign", "source"),
+        ("revision", None, "revision"),
+    ],
+)
+def test_reject_development_substitution(study_module, development, key, value, match):
+    expected = development["identity"]
+    development[key] = value
+    with pytest.raises(ValueError, match=match):
+        study_module.check_group("ret-tum-dev2", development, expected)
+
+
+def test_recovery_schedule_and_conditional_credit(study_module):
+    row = {
+        "cold_recoveries_on_opportunities": 2,
+        "refusals_on_opportunities": 0,
+        "later_verified": 8,
+        "correct_pose": 8,
+        "wrong_pose": 0,
+        "unscored": 0,
+        "correct_cold": 3,
+        "diagnosed_recovered": 0,
+        "second_pass": 0,
+        "distant_queries": 30,
+        "distant_verified": 0,
+        "hard_distant_queries": 20,
+        "hard_distant_verified": 0,
+        "retrieval_ms": {"n": 300},
+        "coverage": {"n": 3, "mean": 0.75},
+        "coverage_per_query": 0.0075,
+    }
+    data = {
+        "order": ["balanced", "guided"],
+        "opportunities": 7,
+        "diagnosed_views": 3,
+        "later_queries": 300,
+        "offset": 0,
+        "step": 5,
+        "methods": {"balanced": row, "guided": deepcopy(row)},
+    }
+    study_module.check_recovery(data, "lounge", 3000)
+    for owner, key, value in (
+        (data, "offset", 1),
+        (data, "step", 10),
+        (data, "later_queries", 301),
+        (row, "cold_recoveries_on_opportunities", 7),
+        (row, "diagnosed_recovered", 3),
+        (row, "coverage_per_query", 0.75),
+        (row, "second_pass", 1),
+    ):
+        old = owner[key]
+        owner[key] = value
+        with pytest.raises(ValueError):
+            study_module.check_recovery(data, "lounge", 3000)
+        owner[key] = old
+
+
+def test_drained_live_worker_must_have_receipts(study_module):
+    queue = {
+        "accepted": 60,
+        "dropped": 4,
+        "closed": True,
+        "waiting": 0,
+        "active_bytes": 0,
+        "queued_bytes": 0,
+        "peak_waiting": 2,
+        "peak_queued_bytes": 8,
+    }
+    data = {
+        "queue": queue,
+        "offered": 64,
+        "pressure": {"0": 60},
+        "config": {"queue": 2, "memory_mib": 48},
+        "reservations": {"total": 48 * 2**20, "queue": 8},
+        "decode_ms": {"n": 64},
+        "callback_ms": {"n": 60},
+        "worker_ms": {"n": 60},
+        "wait_ms": {"n": 60},
+    }
+    study_module.check_live(data)
+    for counter in ("failed", "cancelled", "queued_bytes", "active_bytes", "completed"):
+        with pytest.raises(ValueError):
+            study_module.check_live(dict(data, queue={**queue, counter: 1}))
+    data["callback_ms"]["n"] = 59
+    with pytest.raises(ValueError, match="incomplete worker receipts"):
+        study_module.check_live(data)
+
+
+def test_published_report_matches_the_plan(study_module):
+    path = study_module.ROOT / "docs" / "results.json"
+    if not path.is_file():
+        pytest.skip("full benchmark is not bundled in this development revision")
+    study_module.validate(json.loads(path.read_text()))
 
 
 def test_no_private_raw_values_or_partial_release(study_module):

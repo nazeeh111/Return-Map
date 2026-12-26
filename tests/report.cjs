@@ -73,3 +73,19 @@ test("filters reach every panel and numeric sort keeps missing measurements last
   headers[1].children[0].onclick();
   assert.deepEqual(sorted(),["10","2","—"]);
 });
+
+
+test("Lounge separates the known failure and both coverage denominators",()=>{
+  const recovery = panels.find(p=>p.id==="recovery-lounge");
+  assert.ok(recovery);
+  const {body}=recovery;
+  for(const label of ["Diagnostic views","Other eligible views","Coverage on correct cold %","Coverage per query %"]) {
+    assert.ok(body.includes(label),label);
+  }
+  assert.match(body,/>0\/3<\/td>/);
+  assert.match(body,/>3\/3<\/td>/);
+  assert.equal(body.match(/>2\/4<\/td>/g).length,2);
+  for(const value of ["81.9","67.5","0.82","1.80"]) {
+    assert.ok(body.includes(">"+value+"</td>"),value);
+  }
+});

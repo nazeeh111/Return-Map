@@ -283,6 +283,12 @@ def retention(data):
     return "Anchors", title, body
 
 
+def outcome(n, total):
+    if not total:
+        return cell(None)
+    return f'<td data-n="{n / total}">{n}/{total}</td>'
+
+
 def recovery(data):
     body = f"<p>{data['later_queries']} queries on a frozen map after a prefix of {data['prefix_frames']:,} inputs. {data['opportunities']} views met the departure and return rule.</p>"
     if data["diagnosed_views"]:
@@ -305,21 +311,41 @@ def recovery(data):
             for k, r in data["methods"].items()
         ],
     )
+    if data["diagnosed_views"]:
+        diagnosed = data["diagnosed_views"]
+        body += table(
+            "Opportunity hits by prior exposure",
+            "Method|Diagnostic views|Other eligible views|All eligible views",
+            [
+                [
+                    method(k),
+                    outcome(r["diagnosed_recovered"], diagnosed),
+                    outcome(
+                        r["cold_recoveries_on_opportunities"] - r["diagnosed_recovered"],
+                        data["opportunities"] - diagnosed,
+                    ),
+                    outcome(r["cold_recoveries_on_opportunities"], data["opportunities"]),
+                ]
+                for k, r in data["methods"].items()
+            ],
+        )
     body += table(
-        "Rendering on correct cold responses",
-        "Method|Correct cold|Through render p95 ms|Coverage %|PSNR dB|Depth RMSE m",
+        "Rendering after retrieval",
+        "Method|Correct cold|Through render p95 ms|Coverage on correct cold %|Coverage per query %|PSNR dB|Depth RMSE m",
         [
             [
                 method(k),
                 cell(r["correct_cold"]),
                 stat(r, "correct_cold_through_render_ms", 0, "p95"),
                 stat(r, "coverage", 1, scale=100),
+                cell(r["coverage_per_query"], 2, 100),
                 stat(r, "psnr_db"),
                 stat(r, "depth_rmse_m", 3),
             ]
             for k, r in data["methods"].items()
         ],
     )
+    body += "<p>Coverage per query gives zero credit to every refusal, warm match and incorrect or unscored pose. The other rendering statistics use only correct cold responses. All figures describe the same query images used for localization.</p>"
     return "Recovery", "Guided search", body
 
 
@@ -374,6 +400,7 @@ def worker(groups):
                 cell(q["peak_waiting"]),
                 cell(q["peak_queued_bytes"], 1, 1 / MIB),
                 cell(q["accepted"]),
+                cell(r["callback_ms"]["n"]),
                 cell(q["dropped"]),
                 cell(r["lost"]),
                 cell(r["rendered"]),
@@ -383,7 +410,7 @@ def worker(groups):
     body = "<p>The serial producer waits for every receipt. Burst submits as fast as decoding permits. Peak RAM includes the runtime, so it can exceed the admission budget. Queue memory is for copied waiting frames only.</p>"
     body += table(
         "Live worker with 64 offered pairs",
-        "Mode|Limit MiB|Plan MiB|RSS MiB|Queue|Queued MiB|Accepted|Dropped|Lost|Renders|p95 ms",
+        "Mode|Limit MiB|Plan MiB|RSS MiB|Queue|Queued MiB|Accepted|Receipts|Dropped|Lost|Renders|p95 ms",
         rows,
     )
     return "Worker", "Live producer", body
@@ -447,7 +474,9 @@ def render(bundle):
         else:
             result = verify(kind, data)
         family, title, body = result
-        rev = g["revision"]
+        rev = g["revision"] or g["script_revision"]
+        if g["revision"] is None:
+            body += "<p>The commit link identifies the reproduction script. This diagnostic did not record its own Git revision.</p>"
         label = ROUTES[route]
         blocks.append(f"""<section id="{name}" data-family="{family}" data-route="{label}" data-name="{title}" data-code="{name}">
 <div class="head"><h1>{label}</h1><small>{title}</small><a href="https://github.com/nazeeh111/Return-Map/commit/{rev}" rel="noreferrer">{rev[:8]} ↗</a></div>

@@ -191,6 +191,10 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `live-ROUTE-MEMORY-MODE` | TUM and Karlsruhe live workers at 48 and 96 MiB in serial and burst modes |
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
 
+Each group in the published JSON identifies its measured revision. Two diagnostics (the stereo consistency check and the correction checks) originally emitted no Git revision. They have `revision: null` with the reproducer linked as `script_revision`. The correction checks operate on copies of the corresponding unpaced maps. The worker study predates the separate failed and cancelled counters. It counted successful callbacks and compared them with the committed row count. Both the timing sample counts and pressure counts must match all admissions.
+
+The development anchor pilots lacked a source digest. Recreate the recorded development and confirmation retention runs using [1f02ab0](https://github.com/nazeeh111/Return-Map/commit/1f02ab087acd50a552fb7128ed52a34cf28fcb49) with its own `src` directory on the Python path. Use the release version of both the package and the script for `delayed.py`. The timed journey processes report a null reference digest because only the separate offline scorer receives and hashes the pose file.
+
 Use isolated processes for measurements. Set `VECLIB_MAXIMUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python. For an exact historical reconstruction, use a separate source checkout for each listed revision. The earliest measurement revisions predate the group launcher. Use their individual `measure.py` workers in parallel and call the same revision's `score.py` once all workers have exited. Generate the later-probe diagnostic and the report using the release checkout. The validator checks the recorded source revisions and rejects incomplete or inconsistent collections. Retained-byte equality is a check on map representation. Process peaks include transient work and can vary even for identical storage.
 
 ```sh

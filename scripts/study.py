@@ -18,6 +18,20 @@ ALIGN = "45a2ed4bab6b5bbf2e2cb57f2784360a8293b4c1"
 GUIDED = "92fce161a60660b951f248395180869e9caae213"
 LIVE = "6f54c74d817795ec081bb9bf2d411b4726eb8659"
 COLOR = "c3b30663da501a9f2d4db7f1c8ccbc17380f7dc4"
+# Recorded by scripts/measure.py at each listed clean Git revision. Pin the
+# ordered module digest as well as the commit to reject mixed measurements.
+SOURCE_DIGEST = {
+    DEV: "1b2aca042b65dc4ce14bed7e4219347e6b5113a0a48093d907d75541e535c453",
+    MAIN: "c97743e0554d79c1117c2da362785ceac2c4d258d6a76e905ed5115f0c23f280",
+    CODEC: "270c26a6483d8196364e722994e8c2e84fe27fc3e9a364bff9edae5582baf61a",
+    ALIGN: "97051fa98fb11655b48607fdcd665a1c80423727894f26bb1e6216dd2bc382b6",
+    GUIDED: "2330be298a4d2502c685158cb70c2279eb9758d6f12f4cd69f8060b4eaae992d",
+    LIVE: "052a613ffaf5a6246641d7d1ff8cee2d8cadc9ee72a28b9cf54eba3ae33b5f74",
+    COLOR: "4b8dd4c64987f6da1e60000cdb2f705a9943402ab2e840244850aed3915e6598",
+}
+PREFIX = {"tum": 360, "karlsruhe": 186, "lounge": 1500, "kitti": 796, "bedroom": 1500}
+RECOVERY = {"lounge": (0, 5), "kitti": (5, 10), "bedroom": (0, 30)}
+SCRIPT_ONLY = {"stereo", "correction"}
 INITIAL = "balanced distinct compact paging prune sparse orb2"
 LATER = INITIAL + " guided refined spz"
 FULL = LATER + " filtered"
@@ -69,7 +83,7 @@ def inventory():
         dev = route in ("tum", "karlsruhe")
         if route != "bedroom":
             for suffix in ("-dev2" if dev else "", "-hard"):
-                group("ret-" + route + suffix, "retention", route, DEV if dev else MAIN)
+                group("ret-" + route + suffix, "retention", route, MAIN)
                 group("align-" + route + suffix, "alignment", route, ALIGN)
         if not dev:
             group("recovery-" + route, "recovery", route, GUIDED)
@@ -126,16 +140,190 @@ def layout(path):
         conn.close()
 
 
+def check_source(data, expected, revision, *, reference):
+    require(data["revision"] == revision, "unexpected revision")
+    require(data["source_digest"] == SOURCE_DIGEST[revision], "unexpected engine source")
+    # Timed runners deliberately cannot read the reference. Their offline scorer
+    # checks the reference separately before emitting scores.
+    identity = {k: v for k, v in expected.items() if k != "frames"}
+    if not reference:
+        identity["reference_sha256"] = None
+    require(data["identity"] == identity, "wrong input or reference")
+
+
+def check_config(cfg, method, version, memory=96):
+    policy = {"orb2": "sparse", "spz": "balanced", "filtered": "balanced"}.get(method, method)
+    target = {
+        "policy": policy,
+        "memory_mib": memory,
+        "disk_mib": 1024,
+        "input_pixels": 1310720,
+        "width": 235 if memory == 48 else 480,
+        "height": 176 if memory == 48 else 360,
+        "queue": 2,
+        "pages": 3,
+        "features": 1000,
+        "anchors": 240,
+        "splats": 8192,
+        "interval": 12,
+        "search_every": 6,
+        "candidates": 6,
+        "min_inliers": 14,
+        "near": 0.15,
+        "far": 70,
+        "latency_ms": 100,
+    }
+    if version == COLOR:
+        target["filter_color"] = method == "filtered"
+    require(cfg == target, "wrong method or configuration")
+
+
+def counts(data, *names):
+    require(
+        all(type(data[k]) is int and data[k] >= 0 for k in names),
+        "counts must be nonnegative integers",
+    )
+
+
+def check_later(data, total, methods):
+    require(data["later_queries"] == total, "wrong number of later probes")
+    require(set(data["methods"]) == methods, "missing later control")
+    counts(data, "opportunities")
+    opportunities = data["opportunities"]
+    require(opportunities <= total, "overcounted opportunities")
+    for row in data["methods"].values():
+        counts(
+            row,
+            "later_verified",
+            "correct_pose",
+            "wrong_pose",
+            "unscored",
+            "cold_recoveries_on_opportunities",
+            "refusals_on_opportunities",
+        )
+        require(
+            row["correct_pose"] + row["wrong_pose"] + row["unscored"]
+            == row["later_verified"]
+            <= total,
+            "unaccounted later match",
+        )
+        hits = row["cold_recoveries_on_opportunities"]
+        require(
+            hits <= row["correct_pose"]
+            and hits + row["refusals_on_opportunities"] <= opportunities,
+            "overcounted returns",
+        )
+
+
+def check_recovery(data, route, frames):
+    offset, step = RECOVERY[route]
+    require((data["offset"], data["step"]) == (offset, step), "wrong recovery schedule")
+    order = ["guided", "balanced"] if route == "kitti" else ["balanced", "guided"]
+    require(data["order"] == order, "wrong recovery order")
+    total = len(range(PREFIX[route] + offset, frames, step))
+    check_later(data, total, set(order))
+    diagnosed = 3 if route == "lounge" else 0
+    require(
+        data["diagnosed_views"] == diagnosed <= data["opportunities"], "wrong diagnostic subset"
+    )
+    for name, row in data["methods"].items():
+        counts(
+            row,
+            "correct_cold",
+            "diagnosed_recovered",
+            "second_pass",
+            "distant_queries",
+            "distant_verified",
+            "hard_distant_queries",
+            "hard_distant_verified",
+        )
+        hits = row["cold_recoveries_on_opportunities"]
+        fixed = row["diagnosed_recovered"]
+        cold = row["correct_cold"]
+        require(
+            fixed <= diagnosed
+            and fixed <= hits <= cold <= row["correct_pose"]
+            and hits - fixed <= data["opportunities"] - diagnosed,
+            "diagnosed or cold return count differs",
+        )
+        require(
+            row["hard_distant_verified"]
+            <= row["distant_verified"]
+            <= row["distant_queries"]
+            <= total
+            and row["hard_distant_verified"]
+            <= row["hard_distant_queries"]
+            == min(20, row["distant_queries"])
+            and row["distant_verified"] <= row["later_verified"],
+            "distant count differs",
+        )
+        require(
+            row["retrieval_ms"]["n"] == total
+            and row["second_pass"] <= (0 if name == "balanced" else total),
+            "wrong search timing or pass count",
+        )
+        coverage = row["coverage"]
+        require(
+            (coverage is None and cold == 0)
+            or (coverage is not None and 0 <= coverage["mean"] <= 1 and coverage["n"] == cold > 0),
+            "wrong conditional coverage",
+        )
+        expected = (coverage["mean"] * cold / total) if coverage else 0
+        require(
+            math.isclose(row["coverage_per_query"], expected, abs_tol=1e-12),
+            "wrong all-query coverage",
+        )
+
+
+def check_live(data):
+    q = data["queue"]
+    counts(q, "accepted", "dropped")
+    accepted = q["accepted"]
+    require(
+        accepted + q["dropped"] == data["offered"] == data["decode_ms"]["n"] == 64
+        and q["closed"]
+        and q["waiting"] == q["active_bytes"] == q["queued_bytes"] == 0,
+        "incomplete live run",
+    )
+    # The frozen worker predates outcome counters. Its runner verifies the
+    # number of callbacks against the durable row count after draining.
+    require(
+        sum(data["pressure"].values()) == accepted > 0
+        and all(data[k]["n"] == accepted for k in ("callback_ms", "worker_ms", "wait_ms"))
+        and q.get("completed", accepted) == accepted
+        and not q.get("failed")
+        and not q.get("cancelled"),
+        "incomplete worker receipts",
+    )
+    require(
+        q["peak_queued_bytes"] <= data["reservations"]["queue"]
+        and q["peak_waiting"] <= data["config"]["queue"]
+        and data["reservations"]["total"] <= data["config"]["memory_mib"] * 2**20,
+        "live limit exceeded",
+    )
+
+
 def check_journey(runs, expected, version, hz, methods):
     require(len(runs) == len(methods) and {r["method"] for r in runs} == methods, "methods differ")
-    require(len({r["source_digest"] for r in runs}) == 1, "mixed engine sources")
     for row in runs:
         m = row["metrics"]
         cfg = row["config"]
         n = expected["frames"]
-        require(row["identity"]["input_sha256"] == expected["input_sha256"], "different recording")
+        check_source(row, expected, version, reference=False)
+        check_config(cfg, row["method"], version)
+        counts(
+            m,
+            "offered",
+            "processed",
+            "tracked",
+            "lost",
+            "dropped",
+            "max_gap_frames",
+            "over_deadline",
+        )
+        require(row["route"] == expected["route"], "wrong route")
         require(
-            row["route"] == expected["route"] and row["revision"] == version, "wrong route or build"
+            row["render_every"] == (0 if row["method"] == "orb2" else 12), "wrong render schedule"
         )
         require(
             row["start"] == 0 and row["stride"] == 1 and row["limit"] is None and row["hz"] == hz,
@@ -166,10 +354,7 @@ def check_journey(runs, expected, version, hz, methods):
                 "missing feeder measurement",
             )
             continue
-        require(
-            cfg["memory_mib"] == 96 and cfg["anchors"] == 240 and cfg["pages"] == 3,
-            "different budget",
-        )
+        counts(m, "cold_correct", "cold_wrong", "cold_unscored", "cold_accepted")
         require(
             m["cold_correct"] + m["cold_wrong"] + m["cold_unscored"] == m["cold_accepted"],
             "cold-match totals differ",
@@ -197,13 +382,15 @@ def check_group(name, data, expected):
         return check_journey(data, expected, revision, hz, methods)
     if kind == "stereo":
         require(
-            len(data) == 2 and all(r["translation_error_m"] > 3 for r in data),
+            [(r["page"], r["origin"], r["input"]) for r in data] == [(1, 0, 1576), (2, 18, 1586)]
+            and all(r["translation_error_m"] > 3 for r in data),
             "unexpected pair evidence",
         )
         return
     if kind == "correction":
         require(
-            data["rollback_verified"]
+            data["frames"] == expected["frames"]
+            and data["rollback_verified"]
             and data["appearance_unchanged"]
             and not data["blocked_reads"]
             and 0 < data["affected"] < data["pages"],
@@ -215,32 +402,18 @@ def check_group(name, data, expected):
         )
         return
     require(data["route"] == route, "wrong route")
-    if kind != "retention" or revision != DEV:
-        require(data["revision"] == revision, "unexpected revision")
-        require(data["identity"]["input_sha256"] == expected["input_sha256"], "wrong input")
-        if kind != "live":
-            require(
-                data["identity"]["reference_sha256"] == expected["reference_sha256"],
-                "wrong reference",
-            )
+    check_source(data, expected, revision, reference=kind != "live")
     if kind == "live":
-        q = data["queue"]
         require(
-            q["accepted"] + q["dropped"] == data["offered"] == 64
-            and q["closed"]
-            and q["waiting"] == 0,
-            "incomplete live run",
-        )
-        require(
-            q["peak_queued_bytes"] <= data["reservations"]["queue"]
-            and q["peak_waiting"] <= data["config"]["queue"],
-            "live limit exceeded",
-        )
-        require(
-            name == f"live-{route}-{data['config']['memory_mib']}-{data['mode']}",
+            data["live_module_sha256"]
+            == "b7d1c0cff534200f422bc5d1caeff5c00174c6d2b0aa42eda5fdcfdff7877fdb"
+            and name == f"live-{route}-{data['config']['memory_mib']}-{data['mode']}",
             "wrong worker condition",
         )
-        return
+        check_config(data["config"], "balanced", revision, data["config"]["memory_mib"])
+        return check_live(data)
+    require(data["prefix_frames"] == PREFIX[route], "wrong prefix length")
+    require(data.get("guided", False) is False, "unexpected guided mode")
     methods = data["methods"]
     if kind in ("alignment", "retention"):
         hard = name.endswith("-hard")
@@ -261,7 +434,16 @@ def check_group(name, data, expected):
             "unequal retained costs or queries",
         )
         pairs = data["paired"]
+        require(set(pairs) == {"both", "neither", "balanced_only", "distinct_only"}, "invalid pair")
+        counts(pairs, *pairs)
         for key, row in methods.items():
+            counts(row, "correct_cold", "warm_choices", "wrong_accepts", "abstained", "withheld")
+            require(
+                row["observation_slots"] == data["cold_pages"] + 3
+                and row["anchor_bytes"] == 44 * row["observation_slots"] * data["anchors_per_page"]
+                and row["withheld"] == data["cold_pages"] > 0,
+                "retained slots or query count differs",
+            )
             require(
                 row["correct_cold"] + row["warm_choices"] + row["wrong_accepts"] + row["abstained"]
                 == row["withheld"],
@@ -276,8 +458,12 @@ def check_group(name, data, expected):
         if route != "karlsruhe":
             require(
                 data["delayed"]["route"] == route
-                and data["delayed"]["anchors_per_page"] == data["anchors_per_page"],
+                and data["delayed"]["anchors_per_page"] == data["anchors_per_page"]
+                and data["delayed"]["prefix_frames"] == PREFIX[route],
                 "wrong later probes",
+            )
+            check_later(
+                data["delayed"], len(range(PREFIX[route], expected["frames"], 10)), set(methods)
             )
     elif kind in ("alignment", "color"):
         require(
@@ -294,6 +480,22 @@ def check_group(name, data, expected):
             == 1,
             "cold selections differ",
         )
+        for row in methods.values():
+            counts(
+                row,
+                "accepted_cold",
+                "warm",
+                "refused",
+                "offered",
+                "scored_cold",
+                "correct",
+                "wrong",
+            )
+            require(
+                row["accepted_cold"] + row["warm"] + row["refused"] == row["offered"]
+                and row["correct"] + row["wrong"] == row["scored_cold"] <= row["accepted_cold"],
+                "unaccounted paired views",
+            )
         if kind == "color":
             require(
                 len(
@@ -306,18 +508,7 @@ def check_group(name, data, expected):
                 "color ablation changed geometry",
             )
     elif kind == "recovery":
-        require(set(methods) == {"balanced", "guided"}, "missing search control")
-        for row in methods.values():
-            require(
-                row["correct_pose"] + row["wrong_pose"] + row["unscored"] == row["later_verified"],
-                "unaccounted later match",
-            )
-            require(
-                row["cold_recoveries_on_opportunities"]
-                <= data["opportunities"]
-                <= data["later_queries"],
-                "overcounted returns",
-            )
+        check_recovery(data, route, expected["frames"])
 
 
 def validate(bundle, *, partial=False):
@@ -333,12 +524,14 @@ def validate(bundle, *, partial=False):
     for name, group in selected.items():
         kind, route, revision, _, _ = plan[name]
         require(
-            (group["kind"], group["route"], group["revision"]) == (kind, route, revision),
+            (group["kind"], group["route"]) == (kind, route)
+            and group["revision"] == (None if kind in SCRIPT_ONLY else revision)
+            and group.get("script_revision") == (revision if kind in SCRIPT_ONLY else None),
             "wrong experiment",
         )
         try:
             check_group(name, group["data"], expected[route])
-        except (KeyError, ValueError) as e:
+        except (KeyError, ValueError, TypeError) as e:
             raise ValueError(f"{name}: {e}") from e
 
 
@@ -360,7 +553,14 @@ def collect(root, partial=False):
             if partial and not later.exists():
                 continue
             data["delayed"] = json.loads(later.read_text())
-        groups[name] = {"kind": kind, "route": route, "revision": version, "data": data}
+        # Two diagnostics lack a revision in their original receipts. Link
+        # their reproducer without claiming it was recorded by the run.
+        if kind in SCRIPT_ONLY:
+            provenance = {"revision": None, "script_revision": version}
+        else:
+            measured = data[0] if kind == "journey" else data
+            provenance = {"revision": measured.get("revision")}
+        groups[name] = {"kind": kind, "route": route, **provenance, "data": data}
     bundle = {
         "schema": SCHEMA,
         "inputs": json.loads((ROOT / "docs" / "inputs.json").read_text()),
