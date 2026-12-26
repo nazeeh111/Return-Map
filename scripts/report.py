@@ -1,0 +1,478 @@
+"""Render a standalone, sortable HTML report from the verified aggregate study."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+from html import escape
+from pathlib import Path
+
+from study import ROOT, validate
+
+ROUTES = {
+    "tum": "TUM Freiburg 1 RPY",
+    "karlsruhe": "Karlsruhe 0019",
+    "lounge": "Stanford Lounge",
+    "kitti": "KITTI 09",
+    "bedroom": "Redwood Bedroom",
+}
+NAMES = {
+    "orb2": "ORB-SLAM2",
+    "spz": "SPZ codec",
+    "paging": "Response ranking",
+    "prune": "Pruning",
+    "compact": "Half precision",
+    "sparse": "Sparse control",
+    "point": "Sample center",
+    "filtered": "Filtered color",
+    "seed": "Sparse seed",
+    "aligned": "Direct alignment",
+}
+MIB = 2**20
+
+
+def cell(value, places=None, scale=1):
+    if value is None:
+        return "<td>—</td>"
+    if type(value) is bool:
+        return '<td class="yes">Yes</td>' if value else '<td class="no">No</td>'
+    if isinstance(value, str):
+        return "<td>" + escape(value) + "</td>"
+    value *= scale
+    digits = 0 if places is None else places
+    return f'<td data-n="{value}">{value:,.{digits}f}</td>'
+
+
+def stat(row, key, places=2, field="mean", scale=1):
+    return cell((row.get(key) or {}).get(field), places, scale)
+
+
+def method(key):
+    return cell(NAMES.get(key, key.capitalize()))
+
+
+def ratio(n, total, other=None):
+    if not total:
+        return cell(None)
+    other = other or 0
+    parts = (("good", n), ("lost", other), ("drop", total - n - other))
+    bars = "".join(
+        f'<i class="{css}" style="width:{value / total * 100:.5f}%"></i>'
+        for css, value in parts
+        if value
+    )
+    return f'<td data-n="{n / total}"><span class="range"><span class="stack" aria-hidden="true">{bars}</span><span>{100 * n / total:.1f}%</span></span></td>'
+
+
+def table(caption, columns, rows):
+    head = "".join(f'<th scope="col">{escape(x)}</th>' for x in columns.split("|"))
+    body = "".join("<tr>" + "".join(r) + "</tr>" for r in rows)
+    return f'<h2>{escape(caption)}</h2><div class="scroll" tabindex="0" role="region" aria-label="{escape(caption)}"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def legend(*labels):
+    return (
+        '<div class="legend">'
+        + "".join(
+            f'<span><i class="{css}"></i>{escape(text)}</span>'
+            for css, text in zip(("good", "lost", "drop"), labels)
+        )
+        + "</div>"
+    )
+
+
+def journey(name, runs):
+    hz = runs[0]["hz"]
+    n = runs[0]["metrics"]["offered"]
+    rate = f"{hz:g} Hz" if hz else "Unpaced"
+    note = "Fixed-rate replay" if hz else "Unpaced check"
+    if name.endswith("-final"):
+        note = "After repair"
+    if name.endswith("-low"):
+        note = "Initial comparison"
+    if "codec" in name:
+        note = "SPZ control"
+    if name.endswith("-color"):
+        note = "Color control"
+    if hz == 10:
+        note = "Stress test"
+    title = f"{rate} · {note}"
+    summary = f"{n:,} recorded pairs. Completion requires 90% pose coverage, no missing stretch longer than 5% of the journey and a pose on the last offer."
+    if hz and hz < 1:
+        summary += f" The source was slowed to one pair every {1 / hz:g} seconds."
+    body = f"<p>{summary}</p>" + legend("Pose", "Lost", "Dropped")
+    primary = []
+    cold = []
+    quality = []
+    cost = []
+    disk = []
+    for run in runs:
+        key = run["method"]
+        label = method(key) if key != "paging" else cell("Plain paging")
+        m = run["metrics"]
+        other = key == "orb2"
+        primary.append(
+            [
+                label,
+                ratio(m["tracked"], n, m["lost"]),
+                cell(m["completed"]),
+                cell(m["tracked"]),
+                cell(m["lost"]),
+                cell(m["dropped"]),
+                cell(m["online_ate_m"], 3),
+                stat(m, "latency_ms", 0, "p95"),
+                cell(m["peak_rss_bytes"], 1, 1 / MIB),
+                cell(None if other else m["map_bytes"], 1, 1 / MIB),
+            ]
+        )
+        cold.append(
+            [
+                label,
+                cell(run["result"].get("evictions")),
+                cell(m.get("cold_correct")),
+                cell(m.get("cold_wrong")),
+                cell(m.get("cold_unscored")),
+                cell(m.get("corrections")),
+                stat(m, "loop_before_m", 3),
+                stat(m, "loop_after_m", 3),
+                cell(m.get("corrected_ate_m"), 3),
+            ]
+        )
+        quality.append(
+            [
+                label,
+                stat(m, "coverage", 0, "n"),
+                stat(m, "coverage", 1, scale=100),
+                stat(m, "psnr_db"),
+                stat(m, "depth_rmse_m", 3),
+                stat(m, "cold_coverage", 0, "n"),
+                stat(m, "cold_coverage", 1, scale=100),
+                stat(m, "cold_psnr_db"),
+            ]
+        )
+        cost.append(
+            [
+                label,
+                cell(m["peak_waiting"]),
+                cell(m.get("pressure_frames")),
+                cell(m["over_deadline"]),
+                stat(m, "latency_ms", 0, "p50"),
+                stat(m, "latency_ms", 0, "p99"),
+                stat(m, "queue_wait_ms", 0, "p95"),
+                stat(m, "cpu_ms", 1),
+                cell(run["duration_s"], 0),
+            ]
+        )
+        size = run.get("payload_bytes", {})
+        disk.append(
+            [label]
+            + [
+                cell(size.get(k), 2, 1 / MIB)
+                for k in (
+                    "anchors",
+                    "probes_and_calibration",
+                    "thumbnails",
+                    "fine",
+                    "coarse",
+                    "receipts",
+                )
+            ]
+            + [cell(m.get("growth_bytes_per_offer"), 1, 1 / 1024)]
+        )
+    body += table(
+        "Journey continuity and cost",
+        "Method|Posed|Complete|Tracked|Lost|Dropped|ATE m|p95 ms|RAM MiB|Disk MiB",
+        primary,
+    )
+    body += table(
+        "Accepted cold returns and loop correction",
+        "Method|Evictions|Correct|Wrong|Unscored|Corrections|Before m|After m|Final ATE m",
+        cold,
+    )
+    body += "<p>Before and after are mean translation residuals on scored cold closures. A final corrected trajectory can still drift.</p>"
+    body += table(
+        "Pre-fusion rendering",
+        "Method|Renders|Covered %|PSNR dB|Depth RMSE m|Cold renders|Cold %|Cold dB",
+        quality,
+    )
+    body += table(
+        "Latency and pressure",
+        "Method|Peak queue|Pressure frames|Over 100 ms|p50 ms|p99 ms|Wait p95 ms|Mean CPU ms|Total s",
+        cost,
+    )
+    body += table(
+        "Stored payloads in MiB",
+        "Method|Anchors|Keyframes|Thumbnails|Fine|Coarse|Receipts|Disk KiB / offer",
+        disk,
+    )
+    body += (
+        "<p>Storage includes SQLite overhead in the total. Keyframes here are depth and intensity probes with calibration. ORB-SLAM2 runs with no map limit. Its peak RAM includes the vocabulary and excludes the separate feeder.</p>"
+        if any(r["method"] == "orb2" for r in runs)
+        else ""
+    )
+    return "Journeys", title, body
+
+
+def retention(data):
+    methods = data["methods"]
+    base = methods["balanced"]
+    n = base["withheld"]
+    title = f"{data['anchors_per_page']} anchors · offset {data['delta']}"
+    body = f"<p>{n:,} withheld views from a prefix of {data['prefix_frames']:,} inputs. Each policy had {base['anchor_bytes']:,} anchor bytes and {base['appearance_bytes']:,} appearance bytes. No motion prior.</p>"
+    if data["route"] == "karlsruhe":
+        body += "<p>Karlsruhe uses a 7 m proximity check only. No orientation reference is available.</p>"
+    body += legend("Correct cold", "Warm choice", "Wrong or refused")
+    body += table(
+        "Withheld neighbors",
+        "Selection|Cold hit rate|Correct|Wrong|Warm|Refused|Query coverage %|PSNR dB|Search p95 ms|RAM MiB",
+        [
+            [
+                method(k),
+                ratio(r["correct_cold"], n, r["warm_choices"]),
+                cell(r["correct_cold"]),
+                cell(r["wrong_accepts"]),
+                cell(r["warm_choices"]),
+                cell(r["abstained"]),
+                cell(r["coverage_per_withheld"], 2, 100),
+                stat(r, "covered_psnr_db"),
+                stat(r, "held_retrieval_ms", 0, "p95"),
+                cell(r["peak_rss_bytes"], 1, 1 / MIB),
+            ]
+            for k, r in methods.items()
+        ],
+    )
+    pairs = data["paired"]
+    body += f"<p>Balanced only {pairs['balanced_only']} · Distinct only {pairs['distinct_only']} · Both {pairs['both']} · Neither {pairs['neither']}. Coverage credits zero for failures.</p>"
+    body += table(
+        "Cost and distant probes",
+        "Selection|Mean selection ms|Through render p95 ms|Distant|Accepted|Hardest|Accepted in hardest",
+        [
+            [
+                method(k),
+                stat(r, "selection_ms", 2),
+                stat(r, "success_through_render_ms", 0, "p95"),
+                cell(r["novel"]),
+                cell(r["novel_accepts"]),
+                cell(r["hard_novel"]),
+                cell(r["hard_novel_accepts"]),
+            ]
+            for k, r in methods.items()
+        ],
+    )
+    if "delayed" in data:
+        delayed = data["delayed"]
+        body += table(
+            "Chronologically later views",
+            "Selection|Queries|Verified|Correct pose|Wrong pose|Unscored|Opportunities|Cold recoveries",
+            [
+                [
+                    method(k),
+                    cell(delayed["later_queries"]),
+                    cell(r["later_verified"]),
+                    cell(r["correct_pose"]),
+                    cell(r["wrong_pose"]),
+                    cell(r["unscored"]),
+                    cell(delayed["opportunities"]),
+                    cell(r["cold_recoveries_on_opportunities"]),
+                ]
+                for k, r in delayed["methods"].items()
+            ],
+        )
+        body += "<p>Opportunities require a spatial departure and a comparable direction of view. Adjacent inputs can describe the same visit. Zero opportunities provide no recall estimate.</p>"
+    return "Anchors", title, body
+
+
+def recovery(data):
+    body = f"<p>{data['later_queries']} queries on a frozen map after a prefix of {data['prefix_frames']:,} inputs. {data['opportunities']} views met the departure and return rule.</p>"
+    if data["diagnosed_views"]:
+        body += "<p>Three adjacent Lounge views motivated the repair. They appear in this rerun. They are one physical approach and cannot establish independent generalization.</p>"
+    body += table(
+        "Search outcomes",
+        "Method|Second passes|Verified|Wrong pose|Opportunity hits|Distant accepts|Distant probes|p95 ms|RAM MiB",
+        [
+            [
+                method(k),
+                cell(r["second_pass"]),
+                cell(r["later_verified"]),
+                cell(r["wrong_pose"]),
+                cell(r["cold_recoveries_on_opportunities"]),
+                cell(r["distant_verified"]),
+                cell(r["distant_queries"]),
+                stat(r, "retrieval_ms", 0, "p95"),
+                cell(r["peak_rss_bytes"], 1, 1 / MIB),
+            ]
+            for k, r in data["methods"].items()
+        ],
+    )
+    body += table(
+        "Rendering on correct cold responses",
+        "Method|Correct cold|Through render p95 ms|Coverage %|PSNR dB|Depth RMSE m",
+        [
+            [
+                method(k),
+                cell(r["correct_cold"]),
+                stat(r, "correct_cold_through_render_ms", 0, "p95"),
+                stat(r, "coverage", 1, scale=100),
+                stat(r, "psnr_db"),
+                stat(r, "depth_rmse_m", 3),
+            ]
+            for k, r in data["methods"].items()
+        ],
+    )
+    return "Recovery", "Guided search", body
+
+
+def paired(kind, data):
+    label = (
+        "Color filter"
+        if kind == "color"
+        else f"Direct alignment · {data['anchors_per_page']} anchors"
+    )
+    body = "<p>Both processes used identical geometry and the same accepted cold views. Statistics include all accepted cold responses. Raw pressure and timing depend on the host.</p>"
+    body += table(
+        "Paired measurements",
+        "Method|Cold|Correct|Wrong|Mean position mm|Rotation °|PSNR dB|Depth m|Covered %|p95 ms|RAM MiB",
+        [
+            [
+                method(k),
+                cell(r["accepted_cold"]),
+                cell(r["correct"] if r["scored_cold"] else None),
+                cell(r["wrong"] if r["scored_cold"] else None),
+                stat(r, "translation_m", 2, scale=1000),
+                stat(r, "rotation_deg", 3),
+                stat(r, "psnr_db", 3),
+                stat(r, "depth_rmse_m", 4),
+                stat(r, "coverage", 2, scale=100),
+                stat(r, "latency_ms", 0, "p95"),
+                cell(r["peak_rss_bytes"], 1, 1 / MIB),
+            ]
+            for k, r in data["methods"].items()
+        ],
+    )
+    delta = data["paired"].get("psnr_db")
+    if delta:
+        body += f"<p>PSNR rose on {delta['increased']} views and fell on {delta['decreased']}. Mean change {delta['difference']['mean']:+.3f} dB.</p>"
+    if kind == "color":
+        body += "<p>The two maps have matching non-color digests, pose decisions, depth errors and support masks. The filter changes only RGB on compatible measured neighborhoods.</p>"
+    else:
+        body += "<p>Alignment can improve agreement with the same image used for pose estimation. This test cannot measure novel-view fidelity.</p>"
+    return "Appearance", label, body
+
+
+def worker(groups):
+    rows = []
+    for g in groups:
+        r = g["data"]
+        q = r["queue"]
+        rows.append(
+            [
+                cell(r["mode"].capitalize()),
+                cell(r["config"]["memory_mib"]),
+                cell(r["reservations"]["total"], 1, 1 / MIB),
+                cell(r["peak_rss_bytes"], 1, 1 / MIB),
+                cell(q["peak_waiting"]),
+                cell(q["peak_queued_bytes"], 1, 1 / MIB),
+                cell(q["accepted"]),
+                cell(q["dropped"]),
+                cell(r["lost"]),
+                cell(r["rendered"]),
+                stat(r, "callback_ms", 0, "p95"),
+            ]
+        )
+    body = "<p>The serial producer waits for every receipt. Burst submits as fast as decoding permits. Peak RAM includes the runtime, so it can exceed the admission budget. Queue memory is for copied waiting frames only.</p>"
+    body += table(
+        "Live worker with 64 offered pairs",
+        "Mode|Limit MiB|Plan MiB|RSS MiB|Queue|Queued MiB|Accepted|Dropped|Lost|Renders|p95 ms",
+        rows,
+    )
+    return "Worker", "Live producer", body
+
+
+def verify(kind, data):
+    if kind == "stereo":
+        body = "<p>Both accepts exceeded the original 3 m error threshold. These full-resolution SIFT correspondences test consistency with the stereo images. They do not change the two failures.</p>"
+        body += table(
+            "Median reprojection error",
+            "Source → query|Tracks|Accepted px|Reference px|Adjacent reference px|Pose error m",
+            [
+                [
+                    cell(f"{r['origin']} → {r['input']}"),
+                    cell(r["accepted"]["correspondences"]),
+                    cell(r["accepted"]["median_pixel_error"], 2),
+                    cell(r["reference"]["median_pixel_error"], 2),
+                    cell(r["adjacent_reference"]["median_pixel_error"], 2),
+                    cell(r["translation_error_m"], 2),
+                ]
+                for r in data
+            ],
+        )
+        return "Checks", "Stereo consistency", body
+    body = f"<p>After a forced rollback, a controlled transform moved {data['affected']} of {data['pages']} page poses. SQLite denied access to appearance, anchors, thumbnails, annotations and frames during correction. The update requested none of these reads. All stored appearance checksums matched after reopening.</p>"
+    body += table(
+        "Applied correction on a private copy",
+        "Frames|CPU ms|Wall ms|Note error m|Sample error m",
+        [
+            [
+                cell(data["frames"]),
+                cell(data["correction_cpu_ms"], 2),
+                cell(data["correction_wall_ms"], 2),
+                cell(f"{data['note_error_m']:.2e}"),
+                cell(f"{data['sample_error_m']:.2e}"),
+            ]
+        ],
+    )
+    return "Checks", "Correction rollback", body
+
+
+def render(bundle):
+    groups = bundle["groups"]
+    blocks = []
+    for name, g in groups.items():
+        kind, route, data = g["kind"], g["route"], g["data"]
+        if kind == "journey":
+            result = journey(name, data)
+        elif kind == "retention":
+            result = retention(data)
+        elif kind == "recovery":
+            result = recovery(data)
+        elif kind in ("color", "alignment"):
+            result = paired(kind, data)
+        elif kind == "live":
+            if not name.endswith("48-serial"):
+                continue
+            result = worker(
+                [h for h in groups.values() if h["kind"] == "live" and h["route"] == route]
+            )
+        else:
+            result = verify(kind, data)
+        family, title, body = result
+        rev = g["revision"]
+        label = ROUTES[route]
+        blocks.append(f"""<section id="{name}" data-family="{family}" data-route="{label}" data-name="{title}" data-code="{name}">
+<div class="head"><h1>{label}</h1><small>{title}</small><a href="https://github.com/nazeeh111/Return-Map/commit/{rev}" rel="noreferrer">{rev[:8]} ↗</a></div>
+{body}
+</section>""")
+    view = ROOT / "src" / "returnmap" / "viewer"
+    page = (ROOT / "examples" / "results.html").read_text(encoding="utf8")
+    for weight in ("Regular", "SemiBold"):
+        font = (view / f"PublicSans-{weight}.woff2").read_bytes()
+        page = page.replace("@@" + weight + "@@", base64.b64encode(font).decode("ascii"))
+    return (
+        page.replace("@@BLOCKS@@", "\n".join(blocks))
+        .replace("@@LICENSE@@", escape((ROOT / "LICENSE").read_text()))
+        .replace("@@OFL@@", escape((view / "OFL.txt").read_text()))
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("study", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("--partial", action="store_true", help="local preview only")
+    args = p.parse_args()
+    bundle = json.loads(args.study.read_text())
+    validate(bundle, partial=args.partial)
+    content = render(bundle)
+    with args.output.open("x", encoding="utf8") as out:
+        out.write(content)

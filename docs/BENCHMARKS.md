@@ -169,3 +169,34 @@ No CUDA-capable device or NVIDIA toolchain was available on the Apple Silicon ev
 | [SplaTAM](https://github.com/spla-tam/SplaTAM/tree/da6bbcd24c248dc884ac7f49d62e91b841b26ccc) | CUDA/PyTorch and depth rasterization extension |
 
 Future comparisons need a common supported sensor representation, a matched acquisition schedule, wall-clock preprocessing and all worker queues, GPU high-water measurements across processes, cold-page evidence, and separate online and post-refinement scores. No equivalent result can be inferred from a local policy name.
+
+## Collecting the study
+
+`scripts/study.py` records the experiment IDs, expected revision, methods and rates in `inventory()`. Keep each run in the matching subdirectory under an experiment root. Use `scores.json` for each group. For anchors keep the later-probe diagnostic as `delayed.json` in the same directory, except for Karlsruhe. The stereo diagnostic goes in `ret-kitti/check-pairs.json`. These extra files come from the scorer. Do not include raw frames, map files or logs in a public results bundle.
+
+| Subdirectories | What to reproduce |
+| --- | --- |
+| `dev-tum-full`, `dev-karlsruhe-full` | Unpaced balanced development checks |
+| `dev-tum-stress` | First TUM stress comparison |
+| `lounge-low`, `kitti-low` | Initial six local controls and ORB-SLAM2 at 0.2 Hz |
+| `lounge-codec-low`, `kitti-codec-low` | Paired balanced and SPZ storage checks at 0.2 Hz |
+| `lounge-final`, `kitti-final` | All eleven configurations at 0.2 Hz, including the subsequent repairs |
+| `lounge-fast`, `kitti-fast`, `bedroom-fast` | All eleven configurations at 10 Hz |
+| `lounge-unpaced`, `kitti-unpaced` | Continuity without deadline admission, balanced and guided |
+| `bedroom-long`, `bedroom-color` | 0.4 Hz endurance trial, then a concurrent balanced and filtered pair |
+| `ret-ROUTE`, `align-ROUTE` | Primary anchor and direct alignment checks. Append `-dev2` for TUM and Karlsruhe |
+| `ret-ROUTE-hard`, `align-ROUTE-hard` | 64 anchors, offset five. Use the same map per pair |
+| `recovery-ROUTE` | Later-probe guided comparison on Lounge, KITTI and Bedroom |
+| `color-ROUTE` | Matched color study on all five recordings |
+| `live-ROUTE-MEMORY-MODE` | TUM and Karlsruhe live workers at 48 and 96 MiB in serial and burst modes |
+| `check-ROUTE` | Correction and rollback on the unpaced development maps |
+
+Use isolated processes for measurements. Set `VECLIB_MAXIMUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python. For an exact historical reconstruction, use a separate source checkout for each listed revision. The earliest measurement revisions predate the group launcher. Use their individual `measure.py` workers in parallel and call the same revision's `score.py` once all workers have exited. Generate the later-probe diagnostic and the report using the release checkout. The validator checks the recorded source revisions and rejects incomplete or inconsistent collections. Retained-byte equality is a check on map representation. Process peaks include transient work and can vary even for identical storage.
+
+```sh
+python scripts/study.py --from-runs work/results --out work/local-study.json
+python scripts/report.py work/local-study.json work/local-study.html
+node tests/report.cjs work/local-study.html
+```
+
+For local exploration of a subset of the experiment IDs, add `--partial` to both Python commands. The release verifier requires the full inventory. For a new experiment with a different revision or schedule, use the individual JSON reports directly. They cannot verify as the original study.

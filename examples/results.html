@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">
+<title>Recorded trials · Return Map</title>
+<style>
+@font-face{font-family:"Public Sans";font-weight:400;src:url(data:font/woff2;base64,@@Regular@@) format("woff2")}
+@font-face{font-family:"Public Sans";font-weight:600;src:url(data:font/woff2;base64,@@SemiBold@@) format("woff2")}
+:root {color-scheme:dark;background:#171719;color:#fff;font:400 14px/1.55 "Public Sans",sans-serif;font-variant-numeric:tabular-nums;--muted:#b8bbc5;--blue:#77b6fa;--green:#82d9b4;--pink:#ff879c;--gold:#e6b660;--edge:#333339}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+main,header,footer{width:min(1240px,94%);margin:auto}
+header,.toolbar,.head,.legend,nav,.range{display:flex;align-items:center;gap:16px}
+header{height:68px;border-bottom:1px solid var(--edge)}
+strong,h1,h2{font-weight:600}
+.brand{display:flex;align-items:center;gap:11px;font-size:19px}
+.brand svg{width:29px;height:29px}
+.context{color:var(--muted);border-left:1px solid #52535b;padding-left:16px}
+a{color:var(--blue);text-underline-offset:4px}
+header a,.head a{margin-left:auto}
+nav{gap:26px;overflow:auto}
+button,select{color:inherit;font:inherit;cursor:pointer}
+button{border:0;background:transparent;padding:0}
+nav button{flex:none;color:var(--muted);height:54px;border-bottom:1px solid transparent}
+nav button[aria-pressed="true"]{color:#fff;border-color:var(--blue)}
+button:hover{color:var(--blue)}
+select{padding:8px 32px 8px 12px;border:1px solid #50515b;border-radius:5px;background:#202024;max-width:100%;min-height:40px}
+:focus-visible{outline:2px solid #a0ceff;outline-offset:2px}
+label{display:flex;align-items:center;gap:10px;color:var(--muted)}
+label select{color:#fff}
+#filters{margin-bottom:22px}
+.toolbar{padding:16px 0 0;flex-wrap:wrap;border-top:1px solid var(--edge)}
+#position{margin-left:auto;color:var(--muted);font-size:13px}
+section{background:#131317;padding:24px 26px 16px;border-radius:7px;margin:0 0 24px}
+h1{font-size:24px;line-height:1.25}
+h2{font-size:16px;margin:25px 0 7px}
+p,.legend,small,footer{color:var(--muted)}
+p{max-width:92ch;margin-top:10px}
+.head a,.head small{font-size:13px;white-space:nowrap}
+.legend{font-size:12px;flex-wrap:wrap;gap:8px 18px;margin-top:18px}
+.legend i{display:inline-block;width:9px;height:9px;margin-right:6px}
+.good{background:var(--green)}
+.lost{background:var(--gold)}
+.drop{background:var(--pink)}
+.blue{background:var(--blue)}
+.yes{color:var(--green)}
+.no{color:var(--pink)}
+.scroll{overflow:auto;margin:4px -5px 10px;padding:0 5px 6px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:14px}
+th,td{padding:11px 10px;white-space:nowrap;text-align:right;border-bottom:1px solid #2a2a30}
+th{font-size:12px;color:var(--muted);font-weight:400}
+th button{height:26px;display:inline-flex;align-items:center;gap:4px}
+th button::after{content:"↕";color:#8e929f}
+th[aria-sort="ascending"] button::after{content:"↑";color:white}
+th[aria-sort="descending"] button::after{content:"↓";color:white}
+th:first-child,td:first-child{position:sticky;left:0;text-align:left;background:#131317;padding-left:0}
+tbody tr:hover td{background:#202023}
+td:last-child,th:last-child{padding-right:0}
+.range{gap:12px;min-width:184px;justify-content:flex-end}
+.range span:last-child{min-width:52px}
+.stack{display:flex;flex:1;height:8px;background:#36363b}
+.stack i{display:block}
+footer{font-size:13px;padding:2px 0 30px}
+summary{cursor:pointer}
+pre{white-space:pre-wrap;font:inherit}
+footer details{margin-top:14px}
+[hidden]{display:none!important}
+@media(max-width:770px){
+  main,header,footer{width:auto;margin-left:13px;margin-right:13px}
+  .context{display:none}
+  header{height:56px}
+  nav{gap:18px}
+  nav button{height:47px}
+  section{padding:18px 14px 8px}
+  .head{flex-wrap:wrap;gap:6px}
+  .head a{margin-left:0}
+  h1{font-size:20px;width:100%}
+  label{width:100%;display:grid;grid-template-columns:64px minmax(0,1fr)}
+  .toolbar{gap:10px}
+  #position{display:none}
+  .range{min-width:150px}
+  table,body{font-size:13px}
+  th button{height:32px}
+  tr td:first-child,tr th:first-child{padding-right:14px}
+  a{line-height:28px}
+}
+</style>
+</head>
+<body>
+<header>
+<strong class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 26V9l10-5 12 6v12l-6 3M12 23V13l4-2 5 2v5l-9 5 5 4"/><path d="m5 26 3-2" stroke="#74b9ff"/></svg>Return Map</strong>
+<span class="context">Recorded trials</span>
+<a href="https://github.com/nazeeh111/Return-Map/blob/v0.1.0/docs/PROTOCOL.md" rel="noreferrer">Protocol ↗</a>
+</header>
+<main>
+<div id="filters" hidden>
+<nav id="families" aria-label="Comparison"></nav>
+<div class="toolbar">
+<label>Route<select id="route"></select></label>
+<label>Trial<select id="trial"></select></label>
+<span id="position" aria-live="polite"></span>
+</div>
+</div>
+@@BLOCKS@@
+</main>
+<footer>
+CPU runs on a shared Apple Silicon host. Peak RAM is process RSS. VRAM was unmeasured. A dash means unavailable or inapplicable. Inputs, maps and image traces are excluded.
+<p>Results describe these recordings and this load. The estimates on Lounge and Bedroom are reference trajectories. Karlsruhe has approximate position only. KITTI depth uses the same disparity frontend as tracking.</p>
+<details><summary>How to read the measurements</summary><p>Use the column headers to sort rows. Compare methods at the same rate. A complete journey can still have wrong poses. Latencies are measured from the scheduled offer through processing and commit for accepted frames. The external tracker returns before all background work finishes. PSNR is on common measured pixels only. Read it alongside coverage and the number of valid renders.</p></details>
+<details><summary>Licenses</summary><pre>@@LICENSE@@
+
+@@OFL@@</pre></details>
+</footer>
+<script>
+"use strict";
+(() => {
+  const panels=Array.from(document.querySelectorAll("main section"));
+  if (!panels.length) return;
+  const byId=id=>document.getElementById(id);
+  const route=byId("route"), trial=byId("trial"), nav=byId("families");
+  const values=(list,key)=>[...new Set(list.map(item=>item.dataset[key]))];
+  const families=values(panels,"family");
+  let category=families[0];
+  function show(){
+    const active=panels.find(s=>s.id===trial.value);
+    panels.forEach(s=>{s.hidden=s!==active});
+    byId("position").textContent=active?.dataset.code||"";
+  }
+  function chooseRoute(){
+    const list=panels.filter(s=>s.dataset.family===category && s.dataset.route===route.value);
+    trial.replaceChildren(...list.map(p=>new Option(p.dataset.name,p.id)));
+    show();
+  }
+  function chooseFamily(key){
+    category=key;
+    for (const button of nav.children) button.setAttribute("aria-pressed",String(button.textContent===key));
+    const options=values(panels.filter(s=>s.dataset.family===key),"route");
+    const current=route.value;
+    route.replaceChildren(...options.map(name=>new Option(name,name)));
+    if(options.includes(current)) route.value=current;
+    chooseRoute();
+  }
+  for(const family of families){
+    const button=document.createElement("button");
+    button.textContent=family;
+    button.onclick=()=>chooseFamily(family);
+    nav.append(button);
+  }
+  route.onchange=chooseRoute;trial.onchange=show;
+  for (const table of document.querySelectorAll("table")) {
+    const headers=Array.from(table.tHead.rows[0].cells);
+    const body=table.tBodies[0];
+    if(body.rows.length<2) continue;
+    headers.forEach((th,i)=>{
+      const button=document.createElement("button");
+      button.textContent=th.textContent;th.replaceChildren(button);
+      button.onclick=()=>{
+        const up=th.getAttribute("aria-sort")!=="ascending";
+        headers.forEach(other=>other.removeAttribute("aria-sort"));
+        th.setAttribute("aria-sort",up?"ascending":"descending");
+        const rows=Array.from(body.rows);
+        rows.sort((a,b)=>{
+          const left=a.cells[i],right=b.cells[i];
+          const x=left.dataset.n,y=right.dataset.n;
+          if (left.textContent==="—") return right.textContent==="—"?0:1;
+          if (right.textContent==="—") return -1;
+          return (up?1:-1)*(x!=null&&y!=null?Number(x)-Number(y):left.textContent.localeCompare(right.textContent));
+        });
+        body.append(...rows);
+      };
+    });
+  }
+  chooseFamily(category);
+  byId("filters").hidden=false;
+})();
+</script>
+</body>
+</html>

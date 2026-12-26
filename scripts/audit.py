@@ -56,7 +56,10 @@ def source(name, raw):
     path = validate_name(name)
     allowed = path.suffix in EXTENSIONS.get(path.parts[0], set())
     require(
-        name in TOP or name in PINNED or name == "scripts/orb2/CMakeLists.txt" or allowed,
+        name in TOP
+        or name in PINNED
+        or name in ("scripts/orb2/CMakeLists.txt", "examples/results.html")
+        or allowed,
         f"unreviewed member {name}",
     )
     if name in PINNED:
