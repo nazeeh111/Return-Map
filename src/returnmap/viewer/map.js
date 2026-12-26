@@ -83,7 +83,7 @@
         if (memory && e.frame>event.frame) break;
         if (e.pose) {
           const p=project(...pos(e.pose));
-          if (!last?.pose || last.segment!==e.segment || e.status==="relocalized")
+          if (!last?.pose || e.break_before || last.segment!==e.segment || e.status==="relocalized")
             ctx.moveTo(p[0],p[1]);
           else ctx.lineTo(p[0],p[1]);
         }
@@ -137,24 +137,43 @@
     const s=strip.getContext("2d"), b=q.getContext("2d");
     b.fillStyle="#39393d";
     for(const y of [0,22,45]) b.fillRect(0,y,q.width,1);
-    const step=strip.width/events.length, qs=q.width/events.length;
-    for (let i=0;i<events.length;i++) {
-      const e=events[i];
-      s.fillStyle=lost(e)?"#ff788d":returned(e)?"#5fc39c":"#85878d";
-      s.fillRect(i*step,7,Math.max(1,step-(step>4?2:0)),22);
-      if(e.evicted){s.fillStyle="#e8b44d";s.fillRect(i*step,1,Math.max(1,step-2),4)}
-      const depth=45*e.backlog/data.queue;
-      b.fillStyle="#619fe6";
-      b.fillRect(i*qs,45-depth,Math.max(1,qs-1),depth);
+    // Aggregate narrow bins at device width. A long stretch of tracked frames must
+    // not cover up a one-frame loss or a return in the same on-screen column.
+    const count=data.activity?.length||events.length;
+    const step=strip.width/count,qs=q.width/count;
+    const cols=new Uint8Array(strip.width), peaks=new Uint16Array(q.width);
+    for(let i=0;i<count;i++){
+      const x=Math.min(strip.width-1,Math.floor(i*step));
+      const u=Math.min(q.width-1,Math.floor(i*qs));
+      const e=events[i], summary=data.activity?.[i];
+      const flags=summary ? summary[0] : Number(lost(e)) | (Number(Boolean(returned(e)))<<1);
+      const eviction=summary ? summary[1] : Boolean(e.evicted);
+      cols[x]|=8|flags|(eviction?4:0);
+      peaks[u]=Math.max(peaks[u],summary?summary[2]:e.backlog);
     }
-    b.fillStyle="#fff";b.fillRect(Math.min(q.width-1,qs*(index+.5)),0,1,q.height);
+    for(let x=0;x<cols.length;x++) {
+      const flags=cols[x];
+      if (!flags) continue;
+      const width=Math.max(1,step-(step>4?2:0));
+      s.fillStyle=flags&1?"#ff788d":flags&2?"#5fc39c":"#85878d";
+      s.fillRect(x,7,width,22);
+      if((flags&3)===3){s.fillStyle="#5fc39c";s.fillRect(x,18,width,11)}
+      if(flags&4){s.fillStyle="#e8b44d";s.fillRect(x,1,width,4)}
+    }
+    b.fillStyle="#619fe6";
+    for(let x=0;x<peaks.length;x++) {
+      const depth=45*peaks[x]/data.queue;
+      b.fillRect(x,45-depth,Math.max(1,qs-1),depth);
+    }
+    b.fillStyle="#fff";b.fillRect(Math.min(q.width-1,q.width*(frame().frame-.5)/data.frames),0,1,q.height);
   }
 
   function select(i) {
     index=cap(i,0,events.length-1);
     const e=frame();
     if(!e) return;
-    scrub.value=index;
+    scrub.value=e.frame-1;
+    scrub.setAttribute("aria-valuetext","Frame "+num(e.frame)+" of "+num(data.frames));
     write("counter",num(e.frame)+" / "+num(data.frames));
     write("selected","Frame "+num(e.frame));
     write("page",e.page?"Page "+num(e.page):"No page");
@@ -219,7 +238,21 @@
     el("play").setAttribute("aria-label","Pause");
     el("playSymbol").setAttribute("d","M6 4h4v16H6zm8 0h4v16h-4z");play();
   };
-  scrub.oninput=()=>{stop();select(Number(scrub.value))};
+  scrub.oninput=()=>{
+    stop();
+    const target=Number(scrub.value)+1;
+    let lo=0,hi=events.length-1;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(events[mid].frame<target)lo=mid+1;else hi=mid;
+    }
+    if(lo && target-events[lo-1].frame<events[lo].frame-target)lo--;
+    select(lo);
+  };
+  scrub.onkeydown=e=>{
+    const step={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
+    if(step){e.preventDefault();stop();select(index+step)}
+  };
   for(const [name,test] of [["lost",lost],["return",returned],["eviction",e=>e.evicted!=null]]) {
     el(name).disabled=!events.some(test);
     el(name).onclick=()=>{
@@ -278,8 +311,8 @@
   write("budget","Working reservations "+mib(data.plan.total)+" of "+data.memory_mib+
         " MiB. Process memory includes native libraries and runtime overhead. This viewer has a separate display budget.");
   write("shown",num(cloud.length/9)+" displayed splats");
-  write("sampling",data.stride>1?"Every "+num(data.stride)+" frames":"");
-  scrub.max=Math.max(0,index);
+  write("sampling",data.frames>events.length?num(events.length)+" selectable frames":"");
+  scrub.max=Math.max(0,data.frames-1);
   if(events.length) {
     write("first","Frame "+events[0].frame);
     write("last","Frame "+num(data.frames));

@@ -25,7 +25,10 @@ Inputs are supplied separately under their own terms. [Input hashes](inputs.json
 | `tum` | [TUM Freiburg 1 RPY](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download), RGB-D and motion capture | `rgbd_dataset_freiburg1_rpy`, `groundtruth.txt` |
 | `karlsruhe` | [Karlsruhe stereo sequences](https://www.cvlibs.net/datasets/karlsruhe_sequences/), drive 0019, approximate GPS/IMU positions | `2010_03_09_drive_0019`, sibling calibration file and `insdata.txt` |
 | `lounge` | [Zhou and Koltun, Dense Scene Reconstruction with Points of Interest](https://qianyi.info/scenedata.html), RGB-D with estimated poses | [Open3D Lounge archive](https://github.com/isl-org/open3d_downloads/releases/tag/20220301-data), `color`, `depth`, `lounge_trajectory.log` |
+| `bedroom` | [Redwood Bedroom](https://www.open3d.org/docs/latest/python_api/open3d.data.BedroomRGBDImages.html), RGB-D, estimated reference | [Open3D data release](https://github.com/isl-org/open3d_downloads/releases/tag/20220301-data), `bedroom01.zip` through `bedroom05.zip`. Use `image`, `depth` and `bedroom.log` |
 | `kitti` | [Geiger, Lenz and Urtasun, KITTI](https://www.cvlibs.net/datasets/kitti/eval_odometry.php), rectified greyscale stereo and reference poses | `sequences/09`, `poses/09.txt` |
+
+Bedroom includes frames 000000 through 021930. The reference index is the **first** field of each header. Lounge uses the one-based **third** field instead. Do not pass either reference, a reconstructed mesh or a pose graph to the mapper. The Bedroom camera parameters are assumed as documented in [the sensor contract](INPUTS.md).
 
 The exact recording copies for TUM, Karlsruhe and KITTI were read from public dataset folders at [3842ede](https://github.com/nihalsuri/fast-visual-odometry-rgbd/tree/3842ede851b6e2c69eee81bbd9dd6ec2dbe7b6ad/data), [e71a95f](https://github.com/nsabhari/3D-2D_Stereo_VO/tree/e71a95feb08a41ec94c1fd8132f6d9875153e458/Data%20Set) and [72e4f7b](https://github.com/r-shima/stereo_visual_odometry/tree/72e4f7b72992ea9ef035287399a035424caa402b). Only recordings, calibration, time lists and scorer references are needed. KITTI is subject to [CC BY-NC-SA 3.0](https://www.cvlibs.net/datasets/kitti/). Use the original dataset providers and comply with their terms. No code from those mirrors is required.
 
@@ -58,6 +61,12 @@ python scripts/align_returns.py "$route" "$source_dir" "$reference" \
 ```
 
 Pass `--delta 5` with the 64-anchor map for the stress condition. The next-neighbour condition uses the default offset of one.
+
+To count later observations after a spatial departure, use the existing predictions. This command does no new tracking. A location with no eligible return supplies no recall estimate.
+
+```sh
+python scripts/delayed.py work/lounge-anchors "$source_dir" "$reference" --output work/lounge-delayed.json
+```
 
 ## External sparse baseline
 

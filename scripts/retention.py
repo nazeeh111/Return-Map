@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from identify_inputs import identify
+from identify_inputs import ROUTES, identify
 from measure import provenance
 from score import pose_error, reference, stats
 
@@ -124,7 +124,7 @@ def predict(store, source, created, cold, stop, delta):
 
 
 def score(rows, created, cold, ref, route):
-    indoor = route in ("tum", "lounge")
+    indoor = route in ("tum", "lounge", "bedroom")
     xyz = np.array([ref[i][:3, 3] for i in created.values() if i in ref])
     if len(xyz) != len(created):
         raise ValueError("missing prefix reference poses")
@@ -198,7 +198,7 @@ def measure_one(policy, source, out, stop, delta, created, cold):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("route", choices=("tum", "karlsruhe", "lounge", "kitti"))
+    p.add_argument("route", choices=ROUTES)
     p.add_argument("source", type=Path)
     p.add_argument("reference", type=Path)
     p.add_argument("out", type=Path)

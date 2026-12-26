@@ -124,6 +124,13 @@ if (process.argv[2]) test("inspector follows exported losses, cold returns and s
   get("scrub").value=0;get("scrub").oninput();pending();
   assert.equal(get("selected").textContent,"Frame 1");
   assert.equal(get("counter").textContent,"1 / "+data.frames.toLocaleString("en-US"));
+  assert.equal(get("scrub").max,data.frames-1);
+  if(data.activity) {
+    get("scrub").onkeydown({key:"ArrowRight",preventDefault(){}});
+    pending();
+    assert.equal(get("selected").textContent,"Frame "+data.events[1].frame.toLocaleString("en-US"));
+    get("scrub").value=0;get("scrub").oninput();pending();
+  }
   const evicted=data.events.find(e=>e.evicted);
   assert.equal(get("eviction").disabled,!evicted);
   if(evicted && data.ranges && evicted.resident_ids) {
@@ -140,7 +147,7 @@ if (process.argv[2]) test("inspector follows exported losses, cold returns and s
   }
   const wrong=data.events.findIndex(e=>!e.pose && e.evidence && e.reason==="conflict");
   if(wrong!==-1) {
-    get("scrub").value=wrong;get("scrub").oninput();pending();
+    get("scrub").value=data.events[wrong].frame-1;get("scrub").oninput();pending();
     assert.match(get("detail").textContent,/Rejected page/);
     assert.ok(get("pose").childNodes.some(n=>n.textContent==="Rejected inliers"));
   }

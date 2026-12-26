@@ -12,7 +12,7 @@ The [MIT license](LICENSE) covers the original Return Map engine, viewer code, t
 | [Viewer controls](src/returnmap/viewer/map.js) | Original browser code, no remote libraries | MIT |
 | Public Sans Regular and SemiBold | Unmodified WOFF2 files from [USWDS at e40fcf5](https://github.com/uswds/public-sans/tree/e40fcf567e44b4f5f08a658247663275fa1ad741/fonts/webfonts) | [SIL OFL 1.1](src/returnmap/viewer/OFL.txt), copyright 2015 The Public Sans Project Authors |
 
-The HTML export includes the font license in its help dialog. Font files retain their own terms. See the [publisher's license explanation](https://github.com/uswds/public-sans/blob/e40fcf567e44b4f5f08a658247663275fa1ad741/LICENSE.md).
+The HTML export includes the MIT and font licenses in its help dialog. Font files retain their own terms. See the [publisher's license explanation](https://github.com/uswds/public-sans/blob/e40fcf567e44b4f5f08a658247663275fa1ad741/LICENSE.md).
 
 ## Installed separately
 

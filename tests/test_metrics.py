@@ -75,3 +75,40 @@ def test_load_reference_only_accepts_close_timestamps(tmp_path, scoring):
     ref = score.reference("tum", path, [{"time": 0.1, "input": 0}, {"time": 0.99, "input": 1}])
     assert set(ref) == {1}
     np.testing.assert_array_equal(ref[1][:3, 3], [4.0, 5.0, 6.0])
+
+
+def test_estimated_trajectories_use_different_frame_numbers(tmp_path, scoring):
+    score, _ = scoring
+    path = tmp_path / "estimate.log"
+    for route, headers in (("lounge", ["0 -1 1", "0 -1 2"]), ("bedroom", ["0 0 1", "1 1 1"])):
+        with path.open("w") as f:
+            for i, header in enumerate(headers):
+                pose = np.eye(4)
+                pose[1, 3] = 3 + i
+                print(header, file=f)
+                np.savetxt(f, pose)
+        poses = score.reference(route, path, [])
+        assert list(poses) == [0, 1] and poses[1][1, 3] == 4
+        with path.open("a") as f:
+            print(headers[1], file=f)
+        with pytest.raises(ValueError, match="non-contiguous"):
+            score.reference(route, path, [])
+
+
+def test_delayed_return_needs_departure_compatible_orientation_and_cold_credit(scoring):
+    import delayed
+
+    poses = {i: np.eye(4) for i in range(7)}
+    poses[2][0, 3] = 2.05
+    poses[3][0, 3] = 0.41
+    poses[4][:3, :3] = np.diag([-1, 1, -1])
+    query = set(range(1, 7))
+    created, cold = {1: 0, 2: 1}, {1}
+    actual = delayed.opportunities(created, cold, poses, query, False)
+    assert actual == {5, 6}
+    assert not delayed.opportunities(created, cold, poses, query, True)
+    rows = [{"input": i, "page": page, "local": np.eye(4)} for i, page in [(3, 1), (5, 1), (6, 2)]]
+    report = delayed.counts(rows, created, cold, poses, actual, False)
+    assert report["correct_pose"] == 2
+    assert report["cold_recoveries_on_opportunities"] == 1
+    assert report["wrong_pose"] == 1

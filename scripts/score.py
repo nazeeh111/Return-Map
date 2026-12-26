@@ -9,6 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+from identify_inputs import ROUTES
 
 from returnmap import Store
 from returnmap.geometry import angle, inverse
@@ -25,10 +26,13 @@ def quaternion(x, y, z, w):
 
 def reference(route, path, rows):
     poses = {}
-    if route == "lounge":
+    if route in ("lounge", "bedroom"):
         with path.open() as src:
             for header in src:
-                index = int(header.split()[2]) - 1
+                fields = header.split()
+                index = int(fields[2]) - 1 if route == "lounge" else int(fields[0])
+                if index != len(poses):
+                    raise ValueError("non-contiguous reference trajectory")
                 poses[index] = np.array([next(src).split() for _ in range(4)], float)
     elif route == "kitti":
         for i, mat in enumerate(np.loadtxt(path).reshape(-1, 3, 4)):
@@ -249,7 +253,7 @@ def evaluate(directory, route, poses, *, spz_lib=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("route", choices=("tum", "karlsruhe", "lounge", "kitti"))
+    p.add_argument("route", choices=ROUTES)
     p.add_argument("reference", type=Path)
     p.add_argument("runs", type=Path, nargs="+")
     p.add_argument("--output", type=Path)

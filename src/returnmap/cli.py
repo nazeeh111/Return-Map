@@ -37,7 +37,7 @@ def parser():
         "--challenge", action="store_true", help="append loss, decoy and true return probes"
     )
     generate.add_argument("--seed", type=int, default=21)
-    r = commands.add_parser("replay", help="import JSONL, TUM, Lounge or KITTI")
+    r = commands.add_parser("replay", help="import JSONL, TUM, Lounge, Bedroom, Karlsruhe or KITTI")
     r.add_argument("source", type=Path)
     r.add_argument("map", type=Path)
     r.add_argument(

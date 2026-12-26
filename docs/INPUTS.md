@@ -18,9 +18,9 @@ Here `stamp` is the sensor time, `rgb` is a uint8 array of shape H × W × 3 in 
 
 `Live.submit` copies admitted frames before returning. Its worker owns the map. The caller owns each returned Future and must check exceptions. Keep consumer queues bounded too. Do not mutate a frame during submission. `Live.close()` drains accepted work. Do not call it from a completion callback.
 
-## PNG manifest
+## Paired image manifest
 
-The first JSON line is a header. Each next line contains one pair. Paths are relative to the manifest directory and cannot escape it. Only 8-bit greyscale or three-channel PNGs and 16-bit unsigned depth PNGs are accepted. Use a positive depth scale in stored units per metre.
+The first JSON line is a header. Each next line contains one pair. Paths are relative to the manifest directory and cannot escape it. Intensity and color images can be 8-bit greyscale or three-channel PNG or JPEG. Supply depth as 16-bit unsigned PNG. JPEGs must have a baseline, extended sequential or progressive frame header within the first MiB. Use a positive depth scale in stored units per metre.
 
 ```jsonl
 {"format":"return-map/1","camera":{"width":640,"height":480,"fx":525.0,"fy":525.0,"cx":319.5,"cy":239.5},"depth_scale":1000}
@@ -40,6 +40,7 @@ For stereo include the calibrated baseline and supply a right image per observat
 * KITTI odometry uses `image_0`, `image_1`, `times.txt` and rectified `P0`, `P1` from `calib.txt`. Choose the sequence folder, for example `sequences/09`.
 * Karlsruhe uses `I1_NNNNNN.png`, `I2_NNNNNN.png` in the drive folder. The adjacent `<drive>_calib.txt` supplies `P1_roi` and `P2_roi`. The source clock is nominally 10 Hz. Navigation data is never read by the engine.
 * Stanford Lounge uses one-based `color/000001.png` and `depth/000001.png`, a 30 Hz source clock, millimetres and [the supplied camera convention](https://qianyi.info/scenedata.html).
+* [Redwood Bedroom](https://www.open3d.org/docs/latest/python_api/open3d.data.BedroomRGBDImages.html) uses zero-based `image/000000.jpg` and `depth/000000.png`. The reader assumes Open3D's [PrimeSense default](https://github.com/isl-org/Open3D/blob/main/cpp/open3d/camera/PinholeCameraIntrinsic.cpp), millimetre depth and a nominal 30 Hz clock. Treat these as assumptions. For a measured camera model or timestamps, supply a manifest.
 * TUM RGB-D uses `rgb.txt` and `depth.txt`. Pair each with the first eligible unmatched sample within 20 ms. Use the later timestamp. The CLI assumes a 640 × 480 camera with focal lengths 525 px, center (319.5, 239.5) and 5,000 depth units per metre. For other calibration, use a manifest or pass a Camera to `returnmap.recording.tum`. See the [TUM file formats](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats).
 
 ## Restart and new segments

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import heapq
 import html
 import math
 from importlib.resources import files
@@ -72,20 +73,72 @@ def export_csv(store, destination):
             writer.writerow([row[k] for k in ("frame", "segment", "time", "page", "status")] + pose)
 
 
+def _timeline(rows, frames, limit):
+    """Preserve interesting receipts and a coarse overview in bounded space.
+
+    At each priority, prefer a grid of multiples of successively smaller powers of
+    two. The tie breaker spreads remaining slots along the route. No list of the
+    whole trajectory or its page payloads is required.
+    """
+    if frames <= limit:
+        return rows, None
+    bins = [[0, 0, 0] for _ in range(limit)]
+    selected = []
+    previous, segment, last_break = None, None, 0
+    for row in rows:
+        frame = row["frame"]
+        lost = row["status"] == "lost"
+        recovered = row["status"] == "relocalized"
+        cold = row["cold"] and row["status"] in ("loop", "relocalized")
+        boundary = segment != row["segment"]
+        if lost or recovered or boundary:
+            last_break = frame
+        summary = bins[(frame - 1) * limit // frames]
+        summary[0] |= int(lost) | (int(cold) << 1)
+        summary[1] |= int(row["evicted"] is not None)
+        summary[2] = max(summary[2], row["backlog"])
+        if frame in (1, frames):
+            priority = 6
+        elif cold or row["status"] == "loop":
+            priority = 5
+        elif lost and row.get("evidence") and previous != row["reason"]:
+            priority = 4
+        elif boundary or recovered or (lost and previous != row["reason"]):
+            priority = 3
+        elif row["evicted"]:
+            priority = 2
+        else:
+            priority = 1
+        rank = (priority, frame & -frame, (frame * 2654435761) % 2**32, frame)
+        entry = (rank, last_break, row)
+        if len(selected) < limit:
+            heapq.heappush(selected, entry)
+        elif rank > selected[0][0]:
+            heapq.heapreplace(selected, entry)
+        previous, segment = row["reason"] if lost else None, row["segment"]
+    selected.sort(key=lambda e: e[2]["frame"])
+    prior = 0
+    for _, marker, row in selected:
+        row["break_before"] = prior < marker
+        prior = row["frame"]
+    return (r for _, _, r in selected), bins
+
+
 def snapshot(store, *, max_points=54000, max_frames=4096):
     """Small independent display budget. Never include raw recordings or feature descriptors."""
     if not 1 <= max_points <= 150000 or not 2 <= max_frames <= 10000:
         raise ValueError("invalid snapshot budget")
     frames = store.scalar("SELECT count(*) FROM events")
     pages = store.scalar("SELECT count(*) FROM poses")
-    stride = max(1, math.ceil(frames / (max_frames - 1)))
+    rows, activity = _timeline(store.trajectory(), frames, max_frames)
     events = []
-    for row in store.trajectory(stride=stride):
+    for row in rows:
         event = {
             k: row.get(k)
             for k in (
                 "frame",
                 "time",
+                "break_before",
                 "page",
                 "status",
                 "reason",
@@ -144,7 +197,8 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
         "name": store.path.stem,
         "pages": pages,
         "frames": frames,
-        "stride": stride,
+        "stride": 1 if activity is None else None,
+        "activity": activity,
         "points": base64.b64encode(cloud[:cursor]).decode("ascii"),
         "events": events,
         "ranges": page_ranges,
@@ -154,7 +208,7 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
         "policy": cfg.policy,
         "disk": disk_bytes(store.path),
         "disk_mib": cfg.disk_mib,
-        "plan": cfg.plan,
+        "plan": store.reservations,
         "memory_mib": cfg.memory_mib,
         "latency_ms": cfg.latency_ms,
         "loops": store.scalar("SELECT count(*) FROM corrections"),

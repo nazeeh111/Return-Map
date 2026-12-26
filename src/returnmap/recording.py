@@ -30,6 +30,39 @@ def png_size(path):
     return struct.unpack(">II", header[16:])
 
 
+def jpeg_size(path):
+    """Read only the marker headers up to the first baseline or progressive frame."""
+    with path.open("rb") as src:
+        if src.read(2) != b"\xff\xd8":
+            raise ValueError(f"expected JPEG: {path}")
+        while src.tell() < 1 << 20:
+            if src.read(1) != b"\xff":
+                break
+            marker = src.read(1)
+            while marker == b"\xff" and src.tell() < 1 << 20:
+                marker = src.read(1)
+            if not marker or marker[0] in (0xD9, 0xDA):
+                break
+            if marker[0] in (0x01, *range(0xD0, 0xD8)):
+                continue
+            size = int.from_bytes(src.read(2), "big")
+            if size < 2:
+                break
+            if marker[0] in (0xC0, 0xC1, 0xC2):
+                header = src.read(6)
+                if (
+                    len(header) != 6
+                    or header[0] != 8
+                    or header[5] not in (1, 3)
+                    or size != 8 + 3 * header[5]
+                ):
+                    break
+                height, width = struct.unpack(">HH", header[1:5])
+                return width, height
+            src.seek(size - 2, 1)
+    raise ValueError(f"invalid or unsupported JPEG header: {path}")
+
+
 @dataclass(frozen=True)
 class Sample:
     time: float
@@ -43,7 +76,9 @@ class Sample:
         if cam.width * cam.height > pixel_limit:
             raise ValueError("input exceeds configured pixel limit")
         for path in (self.image, self.other):
-            if png_size(path) != (cam.width, cam.height):
+            color_input = path == self.image or self.depth_scale is None
+            jpeg = color_input and path.suffix.lower() in (".jpg", ".jpeg")
+            if (jpeg_size(path) if jpeg else png_size(path)) != (cam.width, cam.height):
                 raise ValueError(f"mismatched camera and sensor dimensions: {path}")
 
         def color(path):
@@ -89,20 +124,34 @@ def manifest(path):
             )
 
 
-def lounge(root):
+def _registered_sequence(root, directory, suffix, first):
+    # Use the camera convention for these two VGA recordings. A manifest can
+    # supply a different calibration or recorded timestamps for other cameras.
     camera = Camera(640, 480, 525.0, 525.0, 319.5, 239.5)
-    i = 1
+    i = first
     while True:
-        name = f"{i:06}.png"
-        color, depth = root / "color" / name, root / "depth" / name
-        if not color.exists() and not depth.exists():
-            if i == 1:
+        color = root / directory / f"{i:06}{suffix}"
+        depth = root / "depth" / f"{i:06}.png"
+        a, b = color.is_file(), depth.is_file()
+        if a != b:
+            raise ValueError(f"incomplete color/depth pair at {i}")
+        if not a:
+            if i == first:
                 raise FileNotFoundError(color)
-            if any(p.stem.isdigit() and int(p.stem) > i for p in (root / "color").glob("*.png")):
-                raise ValueError(f"gap in recording at {i}")
+            for parent, ext in ((color.parent, suffix), (depth.parent, ".png")):
+                if any(p.stem.isdigit() and int(p.stem) > i for p in parent.glob("*" + ext)):
+                    raise ValueError(f"gap in recording at {i}")
             return
-        yield Sample((i - 1) / 30, camera, color, depth, 1000.0)
+        yield Sample((i - first) / 30, camera, color, depth, 1000.0)
         i += 1
+
+
+def lounge(root):
+    return _registered_sequence(root, "color", ".png", 1)
+
+
+def bedroom(root):
+    return _registered_sequence(root, "image", ".jpg", 0)
 
 
 def kitti(root):
@@ -185,10 +234,12 @@ def samples(source):
         reader = karlsruhe(path)
     elif (path / "rgb.txt").is_file():
         reader = tum(path)
+    elif (path / "image").is_dir() and (path / "depth").is_dir():
+        reader = bedroom(path)
     elif (path / "color").is_dir():
         reader = lounge(path)
     else:
-        raise ValueError("expected JSONL, TUM, Lounge, Karlsruhe or KITTI recording")
+        raise ValueError("expected JSONL, TUM, Lounge, Bedroom, Karlsruhe or KITTI recording")
     previous = -math.inf
     for item in reader:
         if not previous < item.time < math.inf:

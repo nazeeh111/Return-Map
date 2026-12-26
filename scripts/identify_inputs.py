@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ROUTES = ("tum", "karlsruhe", "lounge", "kitti")
+ROUTES = ("tum", "karlsruhe", "lounge", "kitti", "bedroom")
 
 
 def identify(route: str, root: Path, reference: Path | None = None):
@@ -33,6 +33,10 @@ def identify(route: str, root: Path, reference: Path | None = None):
                         if rel.parent != Path(name) or rel.suffix != ".png":
                             raise ValueError("unexpected TUM filename")
                         yield root / rel
+        elif route == "bedroom":
+            for i in range(21931):
+                yield root / "image" / f"{i:06}.jpg"
+                yield root / "depth" / f"{i:06}.png"
         elif route == "lounge":
             for i in range(1, 3001):
                 yield root / "color" / f"{i:06}.png"

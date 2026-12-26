@@ -100,6 +100,10 @@ def checkout():
         and b"SIL OPEN FONT LICENSE" in files["src/returnmap/viewer/OFL.txt"],
         "missing license text",
     )
+    require(
+        files["LICENSE"] in files["src/returnmap/viewer/index.html"],
+        "offline viewer must carry its own distribution notice",
+    )
     for part in (
         b"appearance.py",
         b"raster.js",

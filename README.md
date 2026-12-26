@@ -36,7 +36,7 @@ return-map export stereo.rmap geometry.ply
 return-map export stereo.rmap portable.rmap
 ```
 
-Use `return-map replay PATH MAP` with a KITTI greyscale sequence, TUM RGB-D folder, Stanford Lounge, Karlsruhe drive or a [calibrated PNG manifest](docs/INPUTS.md). Without `--hz` the importer processes all selected frames sequentially. Add `--hz 10` for a fixed-rate test with a finite queue and counted drops. For long imports use `--resume` with the same recording. Use `--segment` when a new clock and lost motion prior are intentional. Output paths must be new.
+Use `return-map replay PATH MAP` with a KITTI greyscale sequence, TUM RGB-D folder, Stanford Lounge, Redwood Bedroom, Karlsruhe drive or a [calibrated image manifest](docs/INPUTS.md). Without `--hz` the importer processes all selected frames sequentially. Add `--hz 10` for a fixed-rate test with a finite queue and counted drops. For long imports use `--resume` with the same recording. Use `--segment` when a new clock and lost motion prior are intentional. Output paths must be new.
 
 ## Live API
 
