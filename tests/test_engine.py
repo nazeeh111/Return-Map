@@ -30,7 +30,11 @@ def test_decoy_passes_sparse_fit_but_fails_depth_check(tmp_path):
     with Mapper(path, DEMO_CONFIG) as mapper:
         mapper.process(station())
     original = path.read_bytes()
-    assert locate(path, station(0.018, wrong=True))["pose"] is None
+    decoy = locate(path, station(0.018, wrong=True))
+    assert decoy["pose"] is None and decoy["page"] is None
+    assert decoy["status"] == "conflict" and decoy["searched"] == 1
+    assert decoy["evidence"]["page"] == 1 and decoy["evidence"]["conflict"] > 0.15
+    assert decoy["evidence"]["inliers"] >= DEMO_CONFIG.min_inliers
     assert locate(path, station(0.02))["page"] == 1
     assert original == path.read_bytes()
 
@@ -239,3 +243,5 @@ def test_lookalike_in_the_same_catalog_is_geometry_checked(tmp_path, decoy):
     else:
         # If the visible evidence is genuinely indistinguishable, no page wins.
         assert result["status"] == "ambiguous" and result["pose"] is None
+        assert result["searched"] == 2
+        assert {result["evidence"]["page"], result["rival"]["page"]} == {1, 2}

@@ -105,6 +105,11 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
                 "pressure",
                 "dropped",
                 "resident_pages",
+                "resident_ids",
+                "coarse_ids",
+                "evidence",
+                "rival",
+                "searched",
                 "appearance_bytes",
                 "fidelity",
                 "candidate_rejected",
@@ -118,10 +123,14 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
     per_page = max_points // max(1, math.ceil(pages / spacing))
     cloud = np.empty((max_points, 9), "<f4")
     cursor = 0
-    for _, world, points in _pages(store, spacing):
+    page_ranges = []
+    for page, world, points in _pages(store, spacing):
         if len(points) > per_page:
             points = points[np.linspace(0, len(points) - 1, per_page, dtype=int)]
         size = len(points)
+        if size:
+            created = store.scalar("SELECT created FROM poses WHERE id=?", (page,))
+            page_ranges.append([page, cursor, size, created])
         part = cloud[cursor : cursor + size]
         part[:, :3] = transform(world, points["xyz"])
         part[:, 3:6] = points["rgb"]
@@ -137,6 +146,7 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
         "stride": stride,
         "points": base64.b64encode(cloud[:cursor]).decode("ascii"),
         "events": events,
+        "ranges": page_ranges,
         "notes": list(islice(store.annotations(), 128)),
         "capacity": cfg.pages,
         "queue": cfg.queue,

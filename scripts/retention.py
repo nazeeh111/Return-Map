@@ -18,6 +18,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from identify_inputs import identify
+from measure import provenance
 from score import pose_error, reference, stats
 
 from returnmap import Config, Mapper, Store
@@ -170,6 +172,7 @@ def score(rows, created, cold, ref, route):
         "coverage_per_withheld": sum(r["fidelity"]["coverage"] for r in correct) / len(positives)
         if positives
         else None,
+        "depth_rmse_m": stats(r["fidelity"]["depth_rmse_m"] for r in correct),
         "covered_psnr_db": stats(r["fidelity"]["psnr_db"] for r in correct),
     }
 
@@ -203,6 +206,12 @@ def main():
     p.add_argument("--delta", type=int, default=1)
     p.add_argument("--anchors", type=int, default=240)
     args = p.parse_args()
+    expected = json.loads(
+        (Path(__file__).resolve().parents[1] / "docs" / "inputs.json").read_text()
+    )[args.route]
+    if not 2 <= args.stop < expected["frames"]:
+        raise ValueError("prefix must leave observations for later queries")
+    version = provenance()
     if args.delta < 1 or args.delta % 2 != 1:
         raise ValueError("holdout must have an odd, positive offset")
     cv2.setNumThreads(1)
@@ -228,6 +237,9 @@ def main():
     if len({(r["anchor_bytes"], r["appearance_bytes"]) for r in results.values()}) != 1:
         raise ValueError("retained byte counts differ")
     # This is the first read of external poses.
+    identity = identify(args.route, args.source, args.reference)
+    if any(expected[k] != v for k, v in identity.items()):
+        raise ValueError("sensors or reference differ from the pinned recording")
     reference_rows = list(predictions["balanced"])
     for i, sample in enumerate(islice(samples(args.source), args.stop)):
         if i % 2 == 0:
@@ -241,6 +253,8 @@ def main():
     }
     balanced, distinct = outcomes["balanced"], outcomes["distinct"]
     summary = {
+        **version,
+        "identity": identity,
         "paired": {
             "both": len(balanced & distinct),
             "balanced_only": len(balanced - distinct),

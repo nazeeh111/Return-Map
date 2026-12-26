@@ -44,6 +44,15 @@ def challenge(target, stereo):
             wrong["pose"] is None and wrong["reason"] == "conflict",
             "decoy was not rejected by geometry",
         )
+        proof = wrong.get("evidence")
+        require(
+            proof and proof["inliers"] >= DEMO_CONFIG.min_inliers and proof["page"] == 1,
+            "lookalike did not challenge the geometric verifier",
+        )
+        require(
+            first["page"] not in wrong["resident_ids"] and first["page"] in revisit["resident_ids"],
+            "unverified query changed residency or the return failed to reload",
+        )
         require(revisit["status"] == "relocalized" and revisit["cold"], "no cold recovery")
         require(revisit["page"] == first["page"], "wrong page")
         check_position(revisit["pose"], 0.037)
@@ -79,6 +88,8 @@ def challenge(target, stereo):
         "frames": len(rows),
         "evictions": result["evictions"],
         "decoy": wrong["reason"],
+        "decoy_inliers": proof["inliers"],
+        "decoy_depth_conflict": proof["conflict"],
         "return_page": revisit["page"],
         "inliers": revisit["inliers"],
         "restart": reply["status"],

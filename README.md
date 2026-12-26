@@ -16,7 +16,7 @@ return-map demo station.rmap --html station.html
 return-map check station.rmap
 ```
 
-Open `station.html` locally. Select **Next loss** to inspect the depth dropout and the following lookalike, then **Next return** to inspect the verified camera. The point cloud shows final corrected geometry. Scrubbing selects the historical pose and its input coverage. Blank regions have no displayed measurement. Use the coverage mask to tell a sensor gap from preview subsampling.
+Open `station.html` locally. Switch to **Memory** and click **Next eviction**. The displaced page turns grey. Toggle **RAM only** to watch it disappear. Use **Next loss** twice to inspect the depth dropout and the lookalike. Expand **Pose and match evidence** to see why the lookalike failed. Select **Next return** to find the reloaded page. The point cloud shows final corrected geometry. Scrubbing selects the historical pose and its input coverage. Blank regions have no displayed measurement. Use the coverage mask to tell a sensor gap from preview subsampling.
 
 The demo generates a station walk, limits the cache to two pages, and asks for a match after leaving the kiosk behind. A passing run must evict the starting page, withhold a pose at the lookalike, recover the original page from a different viewpoint and locate it again after closing the writer. It exits nonzero if a check fails. It uses no downloaded scenes. Add `--stereo` to exercise a rectified pair and a lookalike with different disparity.
 

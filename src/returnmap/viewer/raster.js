@@ -59,8 +59,20 @@ const Raster = (() => {
     };
   }
 
+  // Membership is historical. Geometry stays in the final corrected coordinates.
+  function membership(length, ranges, event) {
+    if (!event?.resident_ids || !ranges) return null;
+    const resident=new Set(event.resident_ids);
+    const pages=new Uint8Array(length);
+    for(const [id,start,count,created] of ranges) {
+      if (created>event.frame) continue;
+      pages.fill(id===event.page ? 3 : resident.has(id) ? 2 : 1, start, start+count);
+    }
+    return pages;
+  }
+
   // Add truncated 2D Gaussian contributions on the nearest visible surface.
-  function draw(points, width, height, project, layer) {
+  function draw(points, width, height, project, layer, pages=null, residentOnly=false) {
     const n = width*height;
     if (n > 2200000 || n < 1) throw Error("Pixel budget exceeded");
     const output=new Uint8ClampedArray(n*4);
@@ -68,6 +80,8 @@ const Raster = (() => {
     const depth=new Float32Array(n).fill(Infinity), weights=new Float32Array(n);
     const rgb=new Float32Array(n*3);
     for (let i=0; i<points.length; i+=9) {
+      const state=pages?.[i/9];
+      if(pages && (state===0 || (residentOnly && state===1))) continue;
       const hit=project(points[i],points[i+1],points[i+2]);
       if (!hit) continue;
       const [u,v,z,k] = hit;
@@ -78,7 +92,11 @@ const Raster = (() => {
       if (endX<startX || endY<startY) continue;
       const hits=points[i+7], conflicts=points[i+8], spread=points[i+6]*1.5;
       let r=points[i+3],g=points[i+4],b=points[i+5];
-      if (layer === "coverage") {
+      if (layer === "memory" && pages) {
+        const light=.42+.58*(r+g+b)/765;
+        const tint=state===3 ? [147,239,205] : state===2 ? [104,184,249] : [105,107,119];
+        r=light*tint[0];g=light*tint[1];b=light*tint[2];
+      } else if (layer === "coverage") {
         const intensity = Math.min(1, Math.log2(1+hits)*.32);
         r=49+130*intensity; g=79+161*intensity; b=122+131*intensity;
       } else if (layer === "uncertainty") {
@@ -110,6 +128,6 @@ const Raster = (() => {
     }
     return output;
   }
-  return {cloud,bounds,projector,draw};
+  return {cloud,bounds,projector,membership,draw};
 })();
 if (typeof module !== "undefined") module.exports = Raster;

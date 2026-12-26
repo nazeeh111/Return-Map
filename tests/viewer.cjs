@@ -32,8 +32,27 @@ test("each layer encodes the sample's evidence", () => {
   assert.deepEqual([...conflicts.slice(5050*4,5051*4)],[255,105,127,255]);
 });
 
-if (process.argv[2]) test("project a real exported snapshot in all views",()=>{
-  const snapshot=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+test("memory overlay separates resident, evicted, selected and future samples",()=>{
+  const ranges=[[1,0,1,1],[2,1,1,3],[3,2,2,4],[4,4,1,9]];
+  const page=raster.membership(5,ranges,{page:3,frame:8,resident_ids:[2,3]});
+  assert.deepEqual([...page],[1,2,3,3,0]);
+  assert.equal(raster.membership(5,ranges,{page:3,frame:8}),null);
+  const sample=points.slice(0,9);
+  function pixel(code,ram=false,layer="memory") {
+    return [...raster.draw(sample,100,100,project,layer,[code],ram).slice(5050*4,5051*4)];
+  }
+  assert.equal(pixel(0)[3],0);
+  assert.equal(pixel(1,true,"rgb")[3],0);
+  assert.equal(pixel(1)[3],255);
+  assert.notDeepEqual(pixel(1),pixel(2));
+  assert.notDeepEqual(pixel(2,true),pixel(3,true));
+  assert.deepEqual(pixel(3,true,"rgb"),[22,201,50,255]);
+});
+
+const source=process.argv[2] && fs.readFileSync(process.argv[2],"utf8");
+const payload=source?.match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/)?.[1]??source;
+if (payload) test("project a real exported snapshot in all views",()=>{
+  const snapshot=JSON.parse(payload);
   const p=raster.cloud(snapshot.points), box=raster.bounds(p,snapshot.events);
   const e=snapshot.events.find(e=>e.pose);
   assert.ok(e && p.length>0);
@@ -57,7 +76,7 @@ if (process.argv[2]) test("project a real exported snapshot in all views",()=>{
 // transitions and payload handling. It deliberately makes no claim about CSS or browser layout.
 if (process.argv[2]) test("inspector follows exported losses, cold returns and selected frames",()=>{
   const vm=require("node:vm");
-  const payload=fs.readFileSync(process.argv[2],"utf8"), data=JSON.parse(payload);
+  const data=JSON.parse(payload);
   if(!data.frames) return;
   const assets=__dirname+"/../src/returnmap/viewer/";
   const html=fs.readFileSync(assets+"index.html","utf8");
@@ -105,5 +124,25 @@ if (process.argv[2]) test("inspector follows exported losses, cold returns and s
   get("scrub").value=0;get("scrub").oninput();pending();
   assert.equal(get("selected").textContent,"Frame 1");
   assert.equal(get("counter").textContent,"1 / "+data.frames.toLocaleString("en-US"));
+  const evicted=data.events.find(e=>e.evicted);
+  assert.equal(get("eviction").disabled,!evicted);
+  if(evicted && data.ranges && evicted.resident_ids) {
+    get("eviction").onclick();pending();
+    assert.equal(get("selected").textContent,"Frame "+evicted.frame.toLocaleString("en-US"));
+    assert.ok(!evicted.resident_ids.includes(evicted.evicted));
+    const memory=roles["[data-layer]"].find(b=>b.dataset.layer==="memory");
+    assert.equal(memory.disabled,false);
+    memory.onclick();pending();
+    assert.match(get("key").textContent,/disk/);
+    get("residentOnly").checked=true;get("residentOnly").onchange();pending();
+    assert.doesNotMatch(get("key").textContent,/disk/);
+    assert.ok(get("match").childNodes.some(n=>n.textContent==="RAM pages"));
+  }
+  const wrong=data.events.findIndex(e=>!e.pose && e.evidence && e.reason==="conflict");
+  if(wrong!==-1) {
+    get("scrub").value=wrong;get("scrub").oninput();pending();
+    assert.match(get("detail").textContent,/Rejected page/);
+    assert.ok(get("pose").childNodes.some(n=>n.textContent==="Rejected inliers"));
+  }
   get("closer").onclick();get("farther").onclick();get("fit").onclick();pending();
 });

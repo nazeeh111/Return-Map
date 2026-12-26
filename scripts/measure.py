@@ -42,6 +42,22 @@ def fingerprint():
     return digest.hexdigest()
 
 
+def provenance():
+    root = Path(__file__).resolve().parents[1]
+    revision = None
+    if (root / ".git").exists():
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
+        if subprocess.run(
+            ["git", "diff", "--quiet", "HEAD", "--", "src/returnmap", "scripts"],
+            cwd=root,
+            check=False,
+        ).returncode:
+            revision += "+modified"
+    return {"source_digest": fingerprint(), "revision": revision}
+
+
 def orb_settings(item, width, rate):
     cam = item.camera
     cam = cam.resized(width, round(width * cam.height / cam.width))
@@ -183,18 +199,6 @@ def main():
         not (args.orb_dir / "orb_stream").is_file() or not (args.orb_dir / "ORBvoc.txt").is_file()
     ):
         parser.error("build the optional ORB-SLAM2 adapter and extract the vocabulary")
-    root = Path(__file__).resolve().parents[1]
-    revision = None
-    if (root / ".git").exists():
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, text=True
-        ).strip()
-        if subprocess.run(
-            ["git", "diff", "--quiet", "HEAD", "--", "src/returnmap", "scripts"],
-            cwd=root,
-            check=False,
-        ).returncode:
-            revision += "+modified"
     args.output.mkdir(parents=True, exist_ok=False)
     meta = {
         "load_start": os.getloadavg(),
@@ -212,8 +216,7 @@ def main():
         "opencv": cv2.__version__,
         "renderer": "CPU",
         "vram_peak_bytes": None,
-        "source_digest": fingerprint(),
-        "revision": revision,
+        **provenance(),
     }
     start = time.perf_counter()
     with (args.output / "trace.jsonl").open("x") as log:

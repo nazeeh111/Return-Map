@@ -34,7 +34,7 @@ python scripts/retention.py "$route" "$source_dir" "$reference" work/lounge-anch
 
 The brace expansion above requires Bash or Zsh. Use the same options for every method. `measure.py` writes an event trace, run metadata and, for the built-in methods, a map. Sensor file hashing occurs after the timed interval. The scorer rejects a mismatched input or reference digest. A prefix or stride experiment cannot qualify as a full journey. An unpaced run uses `--hz 0`. Processing time is sensitive to hardware, file caches and unrelated load. The trace and map can reveal the private route. Keep both out of version control.
 
-`retention.py` changes only the selected descriptors and coordinates on a common set of pages. The experiment measures each policy in its own process and reports retrieval through pose verification separately from the cost through a successful single-page render. Use the same prefix and odd offset per policy. Prescribed development prefixes are 360 TUM and 186 Karlsruhe inputs. Confirmation prefixes are 1,500 Lounge and 796 KITTI inputs.
+`retention.py` changes only the selected descriptors and coordinates on a common set of pages. The experiment measures each policy in its own process and reports retrieval through pose verification separately from the cost through a successful single-page render. Use the same prefix and odd offset per policy. Prescribed development prefixes are 360 TUM and 186 Karlsruhe inputs. Confirmation prefixes are 1,500 Lounge and 796 KITTI inputs. Add `--anchors 64 --delta 5` with a fresh output directory to reproduce the sensitivity check. Only the scorer sees the reference. The input and reference digests are both checked after generating predictions.
 
 ## External sparse baseline
 

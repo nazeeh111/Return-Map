@@ -212,6 +212,10 @@ def evaluate(directory, route, poses):
         candidate_refusals=sum(bool(r.get("candidate_rejected")) for r in active),
         pressure_frames=sum(r["pressure"] > 0 for r in active),
         peak_resident_pages=max(r["resident_pages"] for r in active),
+        peak_observation_bytes=max(r["keyframe_bytes"] for r in active),
+        sampled_disk_with_journal_bytes=max(
+            (r["pending_disk_bytes"] for r in active if "pending_disk_bytes" in r), default=None
+        ),
         growth_bytes_per_offer=metrics["map_bytes"] / n,
     )
     for key in (

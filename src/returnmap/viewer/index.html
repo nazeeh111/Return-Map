@@ -28,11 +28,13 @@
     <div class="tools">
       <div class="modes" role="group" aria-label="Map layer">
         <button data-layer="rgb" aria-pressed="true">Appearance</button>
+        <button data-layer="memory" aria-pressed="false">Memory</button>
         <button data-layer="coverage" aria-pressed="false">Coverage</button>
         <button data-layer="uncertainty" aria-pressed="false">Uncertainty</button>
         <button data-layer="conflict" aria-pressed="false">Conflicts</button>
       </div>
       <span class="spacer"></span>
+      <label title="Only display the pages held in memory at this frame"><input type="checkbox" id="residentOnly">RAM only</label>
       <label><input type="checkbox" id="path" checked>Trajectory</label>
       <label><input type="checkbox" id="notes" checked>Notes</label>
     </div>
@@ -48,7 +50,7 @@
     <div class="row">
       <h2>Journey</h2><span id="time">—</span>
       <span class="spacer"></span>
-      <button class="jump" id="lost">Next loss</button><button class="jump" id="return">Next return</button>
+      <button class="jump" id="eviction">Next eviction</button><button class="jump" id="lost">Next loss</button><button class="jump" id="return">Next return</button>
     </div>
     <div class="transport">
       <button id="play" title="Play or pause" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playSymbol" d="M6 4v16l13-8z"/></svg></button>
@@ -62,6 +64,7 @@
       <div class="row"><h2 id="selected">Frame</h2><span class="spacer"></span><span id="page">—</span></div>
       <div id="status" role="status">Awaiting input</div><div id="detail">No frame selected.</div>
       <dl id="pose"></dl>
+      <details class="evidence"><summary>Pose and match evidence</summary><dl id="match"></dl></details>
       <div class="coverage">
         <canvas id="mask" width="128" height="96" role="img" aria-label="Sampled depth support"></canvas>
         <div><small>Valid input depth</small><strong id="valid">—</strong><small>Blank is unmeasured</small></div>
@@ -81,8 +84,10 @@
   <form method="dialog"><button>Close</button></form><h2>Inspect a return</h2>
   <p>This offline snapshot shows the final, corrected map. The scrubber selects a historical camera and its measurements. It does not undo later observations.</p>
   <p>Drag to orbit, shift-drag to pan or scroll to zoom. Use the camera view to project the map into the selected frame. The path breaks at tracking loss and segment boundaries.</p>
+  <p>Memory colors the selected page mint, other resident pages blue, and pages on disk grey. RAM only hides disk pages. Both show the pages available by the selected frame with their final corrected geometry. Snapshots of more than 32 resident pages omit this overlay.</p>
   <p>Coverage counts observations per Gaussian. Uncertainty uses support and contradictory depths. The frame score also uses inlier count and reprojection error. None of these scores is a calibrated probability.</p>
   <p>Blank space has no displayed sample. Occlusions and preview subsampling can also make gaps. The small mask shows sampled valid input depth. Its percentage uses all working pixels.</p>
+  <p>For an unverified match, the proposed page is evidence only. Its inliers and disagreement never create a camera pose. A high inlier count can coexist with contradictory measured depths.</p>
   <p>Times in the inspector cover work through map updates, before the final database commit. The replay report includes decoding, waiting and commit time. Reload a served view to see new commits.</p>
   <p id="budget"></p><details><summary>Public Sans license</summary><pre>@@OFL@@</pre></details>
 </dialog>

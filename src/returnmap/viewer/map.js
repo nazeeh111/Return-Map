@@ -20,6 +20,10 @@
   const state={view:"orbit",layer:"rgb",zoom:1,yaw:-.36,pitch:.38,offset:[0,0]};
   let index=events.length-1, timer, pending, cached, cacheKey;
   const frame=()=>events[index];
+  const hasHistory=Boolean(data.ranges && events.length && events.every(e=>Array.isArray(e.resident_ids)));
+  el("residentOnly").disabled=!hasHistory;
+  el("residentOnly").checked=false;
+  const residency=()=>hasHistory && (state.layer==="memory" || el("residentOnly").checked);
   const pos=m=>[m[3],m[7],m[11]];
   const returned=e=>e.cold && ["loop","relocalized"].includes(e.status);
   const lost=e=>e.status==="lost";
@@ -43,15 +47,20 @@
     const W=canvas.width,H=canvas.height, event=frame();
     const project=Raster.projector(W,H,state,box,event);
     // Frame changes only move the trajectory marker in world views. Keep one background.
-    const key=JSON.stringify([W,H,state,state.view==="camera"?index:null]);
+    const memory=residency();
+    const key=JSON.stringify([W,H,state,state.view==="camera"||memory?index:null,el("residentOnly").checked]);
     if(cacheKey!==key){
       cached=null;
-      cached=new ImageData(Raster.draw(cloud,W,H,project,state.layer),W,H);
+      const pages=memory ? Raster.membership(cloud.length/9,data.ranges,event) : null;
+      cached=new ImageData(Raster.draw(cloud,W,H,project,state.layer,pages,el("residentOnly").checked),W,H);
+      const shown=pages?pages.reduce((n,v)=>n+Number(v>(el("residentOnly").checked?1:0)),0):cloud.length/9;
+      write("shown",num(shown)+" displayed splats");
       cacheKey=key;
     }
     ctx.putImageData(cached,0,0);
     const camera=state.view==="camera";
-    const legend={rgb:"Blank space is unmeasured",coverage:"Dim to bright · fewer to more observations",
+    const legend={rgb:"Blank · no displayed measurement",memory:el("residentOnly").checked?
+      "Mint · selected   Blue · in RAM":"Mint · selected   Blue · in RAM   Grey · disk",coverage:"Dim to bright · fewer to more observations",
       uncertainty:"Teal to amber · lower to higher", conflict:"Rose · conflicting depths"};
     write("key",project && data.pages ? legend[state.layer] : "");
     write("empty",!data.pages?"No measured map yet":!project?"No verified pose at this frame":
@@ -71,6 +80,7 @@
       ctx.beginPath();
       let last=null;
       for(const e of events) {
+        if (memory && e.frame>event.frame) break;
         if (e.pose) {
           const p=project(...pos(e.pose));
           if (!last?.pose || last.segment!==e.segment || e.status==="relocalized")
@@ -100,6 +110,10 @@
       ctx.font='600 '+(12*ratio)+'px "Public Sans",sans-serif';
       const drawn=[];
       for (const note of data.notes) {
+        if (memory) {
+          const range=data.ranges.find(r=>r[0]===note.page);
+          if(!range || range[3]>event.frame || (el("residentOnly").checked && !event.resident_ids.includes(note.page))) continue;
+        }
         const p=project(...note.world);
         if(!p || p[0]<0 || p[1]<0 || p[0]>W || p[1]>H) continue;
         const text=note.label.length>32?note.label.slice(0,29)+"…":note.label;
@@ -150,13 +164,27 @@
     write("status",returned(e)?"Cold return":status[e.status]);
     el("status").style.color=returned(e)?"var(--good)":lost(e)?"var(--bad)":"var(--text)";
     let detail=e.reason.replaceAll("_"," ");
-    if (e.correction) detail="Corrected "+num(e.correction.affected)+" page poses";
+    if (lost(e) && e.evidence) detail="Rejected page "+e.evidence.page+" · "+e.reason;
+    else if (e.correction) detail="Corrected "+num(e.correction.affected)+" page poses";
     else if (returned(e)) detail="Verified and reloaded page "+num(e.page);
     else if (e.candidate_rejected) detail="Rejected match · "+e.candidate_rejected.replaceAll("_"," ");
     else if (e.evicted) detail="Evicted page "+num(e.evicted);
     write("detail",detail[0].toUpperCase()+detail.slice(1));
-    fields("pose",[["Inliers",num(e.inliers)],["Pose uncertainty",pct(e.uncertainty)],
-         ["Depth disagreement",pct(e.conflict)],["Conflicting splats",num(e.conflicts)]]);
+    const proof=e.evidence;
+    fields("pose",[[lost(e)&&proof?"Rejected inliers":"Inliers",num(lost(e)&&proof?proof.inliers:e.inliers)],
+         ["Pose uncertainty",e.pose?pct(e.uncertainty):"—"],
+         ["Depth disagreement",pct(lost(e)&&proof?proof.conflict:e.conflict)],["Conflicting splats",num(e.conflicts)]]);
+    const evidence=[["World XYZ (m)",e.pose ? pos(e.pose).map(x=>x.toFixed(2)).join(" / ") : "—"],
+       ["Candidates checked",e.searched??"—"],["Proposed page",proof?.page??"—"],
+       ["Depth overlap",pct(proof?.overlap)],["Depth + color support",pct(proof?.support)],
+       ["Reprojection error",proof?proof.median_px.toFixed(2)+" px":"—"]];
+    if(e.rival) evidence.push(["Ambiguous with","Page "+e.rival.page]);
+    if(e.correction) evidence.push(["Loop residual",e.correction.translation_m.toFixed(3)+" m"]);
+    if(e.fidelity) evidence.push(["Render coverage",pct(e.fidelity.coverage)],
+       ["Covered PSNR",e.fidelity.psnr_db==null?"—":e.fidelity.psnr_db.toFixed(1)+" dB"]);
+    if(e.resident_ids) evidence.push(["RAM pages",e.resident_ids.join(", ")||"—"]);
+    if(e.coarse_ids?.length) evidence.push(["Coarse pages",e.coarse_ids.join(", ")]);
+    fields("match",evidence);
     fields("workload",[["Compute",ms(e.compute_ms)],["Queue wait",ms(e.wait_ms)],
          ["Dropped so far",num(e.dropped)],["Pressure",["Normal","Coarse","Tracking first"][e.pressure]]]);
     write("maxQueue",e.backlog+" / "+data.queue);
@@ -189,7 +217,7 @@
     el("playSymbol").setAttribute("d","M6 4h4v16H6zm8 0h4v16h-4z");play();
   };
   scrub.oninput=()=>{stop();select(Number(scrub.value))};
-  for(const [name,test] of [["lost",lost],["return",returned]]) {
+  for(const [name,test] of [["lost",lost],["return",returned],["eviction",e=>e.evicted!=null]]) {
     el(name).disabled=!events.some(test);
     el(name).onclick=()=>{
       stop();
@@ -207,7 +235,8 @@
       if(role==="view") fit(); else schedule();
     };
   }
-  el("path").onchange=el("notes").onchange=schedule;
+  for(const tab of document.querySelectorAll("[data-layer]")) if(tab.dataset.layer==="memory") tab.disabled=!hasHistory;
+  el("path").onchange=el("notes").onchange=el("residentOnly").onchange=schedule;
   el("notes").disabled=data.notes.length===0;
   el("closer").onclick=()=>zoom(1.25);
   el("farther").onclick=()=>zoom(.8);

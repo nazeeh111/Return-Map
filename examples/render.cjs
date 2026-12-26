@@ -1,5 +1,5 @@
 // Write the offline viewer's actual 3D framebuffer to a transparent PNG with Node 22+.
-// Usage: node examples/render.cjs station.html orbit.png [orbit|camera|plan] [rgb|coverage|uncertainty|conflict]
+// Usage: node examples/render.cjs station.html orbit.png [orbit|camera|plan] [rgb|memory|coverage|uncertainty|conflict]
 "use strict";
 const { readFileSync, writeFileSync } = require("node:fs");
 const { crc32, deflateSync } = require("node:zlib");
@@ -29,7 +29,7 @@ function png(width,height,pixels) {
 
 const [source,output,view="orbit",layer="rgb"]=process.argv.slice(2);
 if (!["orbit","camera","plan"].includes(view) ||
-    !["rgb","coverage","uncertainty","conflict"].includes(layer))
+    !["rgb","memory","coverage","uncertainty","conflict"].includes(layer))
   throw Error("Unknown view or layer");
 // Only parse the data. Never execute code in an HTML file.
 const html=readFileSync(source,"utf8");
@@ -42,5 +42,7 @@ const state={view,layer,yaw:view==="plan"?0:-.36,pitch:view==="plan"?Math.PI/2:.
 const width=1200,height=650;
 const project=Raster.projector(width,height,state,box,data.events.at(-1));
 if (!project) throw Error("No verified pose for the selected camera");
-const pixels=Raster.draw(points,width,height,project,layer);
+const pages=layer==="memory" ? Raster.membership(points.length/9,data.ranges,data.events.at(-1)) : null;
+if(layer==="memory" && !pages) throw Error("No recorded cache history");
+const pixels=Raster.draw(points,width,height,project,layer,pages);
 writeFileSync(output,png(width,height,pixels),{flag:"wx"});

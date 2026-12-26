@@ -39,10 +39,25 @@ def assess(est, camera):
     return "verified"
 
 
-def retrieve(store, obs, *, before=None, limit=None):
+def _evidence(page, estimate):
+    return {
+        "page": page,
+        "inliers": estimate.inliers,
+        "tried": estimate.tried,
+        "overlap": estimate.overlap,
+        "support": estimate.support,
+        "conflict": estimate.conflict,
+        "median_px": estimate.median_px,
+    }
+
+
+def retrieve(store, obs, *, before=None, limit=None, diagnostics=None):
     cfg = store.cfg
     candidates = store.shortlist(obs.signature, limit or cfg.candidates, before=before)
     accepted = []
+    strongest = None
+    if diagnostics is not None:
+        diagnostics["searched"] = len(candidates)
     rejected = "no_match"
     for page in candidates:
         anchors, cam, probe = store.anchors(page)
@@ -52,11 +67,17 @@ def retrieve(store, obs, *, before=None, limit=None):
             accepted.append((page, estimate, store.pose(page) @ estimate.pose))
         elif status == "conflict":
             rejected = status
+            if strongest is None or strongest.inliers < estimate.inliers:
+                strongest = estimate
+                if diagnostics is not None:
+                    diagnostics["evidence"] = _evidence(page, estimate)
     if not accepted:
         return None, rejected
     accepted.sort(key=lambda item: -item[1].score)
     best = accepted[0]
-    for _, other, pose in accepted[1:]:
+    if diagnostics is not None:
+        diagnostics["evidence"] = _evidence(best[0], best[1])
+    for rival, other, pose in accepted[1:]:
         if other.score < best[1].score * 0.8:
             break
         delta = inverse(pose) @ best[2]
@@ -64,6 +85,8 @@ def retrieve(store, obs, *, before=None, limit=None):
             np.linalg.norm(delta[:3, 3]) > (2.5 if obs.camera.baseline else 0.45)
             or angle(delta) > 0.26
         ):
+            if diagnostics is not None:
+                diagnostics["rival"] = _evidence(rival, other)
             return None, "ambiguous"
     return best, "verified"
 
@@ -72,12 +95,14 @@ def locate(path, frame):
     """Read-only localization from a fresh segment. A refusal has no invented pose."""
     with Store(path, readonly=True) as store:
         obs = observe(frame, store.cfg)
-        match_, status = retrieve(store, obs)
+        diagnostics = {}
+        match_, status = retrieve(store, obs, diagnostics=diagnostics)
         if match_ is None:
-            return {"status": status, "page": None, "pose": None}
+            return {"status": status, "page": None, "pose": None, **diagnostics}
         page, est, world = match_
         return {
             "status": status,
+            **diagnostics,
             "page": page,
             "pose": world.tolist(),
             "inliers": est.inliers,
@@ -178,7 +203,7 @@ class Mapper:
                     info.update(status="tracked", reason="local_keyframe")
                     return self.page, self.store.pose(self.page) @ fallback.pose, fallback, info
         if est is None:
-            best, status = retrieve(self.store, obs)
+            best, status = retrieve(self.store, obs, diagnostics=info)
             if best is None:
                 if status != "no_match" or info["reason"] != "conflict":
                     info["reason"] = status
@@ -208,7 +233,11 @@ class Mapper:
         if page <= cfg.pages + 1 or page != newest:
             return page, world, est, info
         best, status = retrieve(
-            self.store, obs, before=page - cfg.pages - 1, limit=2 if pressure else cfg.candidates
+            self.store,
+            obs,
+            before=page - cfg.pages - 1,
+            limit=2 if pressure else cfg.candidates,
+            diagnostics=info,
         )
         if not best:
             if status in ("ambiguous", "conflict"):
@@ -415,6 +444,10 @@ class Mapper:
                     camera=asdict(obs.camera),
                     support_mask=base64.b64encode(np.packbits(obs.probe["z"] > 0)).decode("ascii"),
                     resident_pages=len(cache),
+                    resident_ids=list(cache) if cfg.pages <= 32 else None,
+                    coarse_ids=[p for p, (level, _) in cache.items() if level]
+                    if cfg.pages <= 32
+                    else None,
                     appearance_bytes=sum(x.nbytes for _, x in cache.values()),
                     keyframe_bytes=obs.nbytes,
                     compute_ms=elapsed(start),
@@ -432,6 +465,7 @@ class Mapper:
                         pack(info),
                     ),
                 )
+                pending_disk_bytes = disk_bytes(self.store.path)
         except sqlite3.OperationalError as exc:
             if getattr(exc, "sqlite_errorcode", 0) == getattr(
                 sqlite3, "SQLITE_FULL", 13
@@ -455,6 +489,7 @@ class Mapper:
             pose=None if world is None else world.tolist(),
             duplicate=False,
             commit_ms=commit_ms,
+            pending_disk_bytes=pending_disk_bytes,
             disk_bytes=disk_bytes(self.store.path),
             peak_rss_bytes=peak_rss(),
             latency_ms=elapsed(start) + wait_ms,
