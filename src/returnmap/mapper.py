@@ -50,6 +50,7 @@ def _evidence(page, estimate):
         "occluded": estimate.occluded,
         "missing": estimate.missing,
         "median_px": estimate.median_px,
+        **({"projected": True} if estimate.projected else {}),
     }
 
 

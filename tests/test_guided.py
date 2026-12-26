@@ -13,10 +13,11 @@ from returnmap.vision import Estimate, choose_anchors, observe
 
 
 @pytest.mark.parametrize("stereo", [False, True])
-def test_guided_search_cannot_rescue_recessed_decoy(tmp_path, stereo):
+@pytest.mark.parametrize("anchors", [64, DEMO_CONFIG.anchors])
+def test_guided_search_cannot_rescue_recessed_decoy(tmp_path, stereo, anchors):
     path = tmp_path / "station.rmap"
-    cfg = replace(DEMO_CONFIG, policy="guided")
-    assert cfg.plan == DEMO_CONFIG.plan
+    cfg = replace(DEMO_CONFIG, policy="guided", anchors=anchors)
+    assert cfg.plan == replace(DEMO_CONFIG, anchors=anchors).plan
     with Mapper(path, cfg) as engine:
         engine.process(station(stereo=stereo))
     before = path.read_bytes()
@@ -62,3 +63,20 @@ def test_occlusion_does_not_excuse_missing_structure_or_stationary_change():
         {"occluded": 0.21, "conflict": 0.22},
     ):
         assert _guided_status(replace(fit, **edit), obs.camera) == "conflict"
+
+
+def test_projection_uses_one_vote_per_feature_and_rejects_depth_mismatch():
+    from returnmap.vision import _projected_fit
+
+    cfg = replace(DEMO_CONFIG, anchors=64)
+    obs = observe(station(), cfg)
+    anchors = choose_anchors(obs, cfg)
+    seed = Estimate(np.eye(4), 9, 11, 1.0)
+    fit = _projected_fit(seed, anchors, obs, cfg.min_inliers)
+    assert fit is not None and fit.projected and fit.inliers >= cfg.min_inliers
+    # The observed feature can be used only once, even by identical landmarks.
+    repeated = np.repeat(anchors[:1], cfg.anchors)
+    assert _projected_fit(seed, repeated, obs, cfg.min_inliers) is None
+    behind = anchors.copy()
+    behind["xyz"] *= 2
+    assert _projected_fit(seed, behind, obs, cfg.min_inliers) is None

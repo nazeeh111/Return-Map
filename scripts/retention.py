@@ -84,9 +84,9 @@ def change_anchors(store, policy, source, created):
     return timings
 
 
-def predict(store, source, created, cold, stop, delta, guided=False, *, later=None):
+def predict(store, source, created, cold, stop, delta, guided=False, *, later=None, later_step=10):
     held = {created[pid] + delta: pid for pid in sorted(cold) if created[pid] + delta < stop}
-    step, offset = later or (10, 0)
+    step, offset = later or (later_step, 0)
     if later:
         held = {}
     results = []
@@ -119,6 +119,7 @@ def predict(store, source, created, cold, stop, delta, guided=False, *, later=No
                 "page": pid,
                 "status": status,
                 "guided": bool(detail.get("guided_checks")),
+                "projected": bool(pid and best[1].projected),
                 "local": pred,
                 "retrieval_ms": elapsed,
                 "through_render_ms": end_ms,

@@ -44,6 +44,7 @@ class Estimate:
     support: float = 0.0
     occluded: float = 0.0
     missing: float = 0.0
+    projected: bool = False
 
     @property
     def score(self):
@@ -266,6 +267,44 @@ def _expand(seed, mutual, anchors, obs, minimum):
     return solve(anchors["xyz"][i[keep]], obs.uv[j[keep]], obs.camera, minimum)
 
 
+def _projected_fit(seed, anchors, obs, minimum):
+    """Recover locally distinctive matches when the global ratio test is too strict.
+
+    Only used for a small anchor quota after a valid seed. Test one projected
+    landmark at a time, without allocating an anchors-by-features mask.
+    """
+    xyz = transform(inverse(seed.pose), anchors["xyz"])
+    uv, inside = project(obs.camera, xyz)
+    if inside.sum() < minimum:
+        return None
+    tolerance = 0.06 + xyz[:, 2] * (0.16 if obs.camera.baseline else 0.06)
+    candidates = []
+    for i in np.flatnonzero(inside):
+        error = obs.uv - uv[i]
+        close = np.flatnonzero(
+            (error[:, 0] ** 2 + error[:, 1] ** 2 < 4.5**2)
+            & (np.abs(obs.features["xyz"][:, 2] - xyz[i, 2]) < tolerance[i])
+        )
+        if len(close):
+            distance, index = min(
+                (cv2.norm(anchors["desc"][i], obs.features["desc"][j], cv2.NORM_HAMMING), j)
+                for j in close
+            )
+            if distance <= 72:
+                candidates.append((distance, i, index))
+    # One vote per landmark and one per observation. Refit the full model,
+    # including image extent and inlier count, before testing the depth grid.
+    pairs = {}
+    for _, i, j in sorted(candidates):
+        pairs.setdefault(j, i)
+    if len(pairs) < minimum:
+        return None
+    fit = solve(anchors["xyz"][list(pairs.values())], obs.uv[list(pairs)], obs.camera, minimum)
+    if fit is not None:
+        fit.projected = True
+    return fit
+
+
 def match(anchors, ref_camera, probe, obs, cfg, *, guided=False):
     """Mutual descriptor matching, a ratio test, then independent geometry verification."""
     if min(len(anchors), len(obs.features)) < cfg.min_inliers:
@@ -286,7 +325,10 @@ def match(anchors, ref_camera, probe, obs, cfg, *, guided=False):
     i, j = np.array(good).T
     estimate = solve(anchors["xyz"][i], obs.uv[j], obs.camera, minimum)
     if guided and estimate is not None:
-        estimate = _expand(estimate, mutual, anchors, obs, cfg.min_inliers)
+        seed = estimate
+        estimate = _expand(seed, mutual, anchors, obs, cfg.min_inliers)
+        if estimate is None and cfg.anchors <= 64:
+            estimate = _projected_fit(seed, anchors, obs, cfg.min_inliers)
     if estimate is not None:
         compare(probe, ref_camera, obs, estimate)
     return estimate

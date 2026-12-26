@@ -90,6 +90,15 @@ python scripts/check_pairs.py "$kitti09" "$poses09" work/kitti-anchors --output 
 
 Use `--method guided` or `--method refined` with `measure.py` to test the streaming variants. Their effects depend on how often the tracker is lost with an empty backlog. The long Bedroom condition uses `--hz 0.4` and the same 10 Hz stress test. All long runs use the full stream.
 
+### Small anchor quotas
+
+Use the balanced `common.rmap` from the corresponding 64-anchor run. For Bedroom omit `--catalog` to build the prefix. The three independent workers share a read-only map. The mutual control disables just the additional projection step inside its own process.
+
+```sh
+python scripts/limited.py "$route" "$source_dir" "$reference" "work/limited-$route" \
+  --catalog "work/ret-$route-hard/common.rmap"
+```
+
 ## External sparse baseline
 
 The [ORB-SLAM2](https://github.com/raulmur/ORB_SLAM2) headless driver is for an independent checkout. The executable remains local. It uses the upstream tracker, mapping, loop detection and vocabulary. The adapter disables the display, supplies compatibility includes for OpenCV 4 and modern C++, and sends a single pair per request. It receives the upstream tracking state and online pose. A lost-state matrix receives no pose credit.

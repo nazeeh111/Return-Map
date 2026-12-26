@@ -198,6 +198,7 @@
        ["Depth overlap",pct(proof?.overlap)],["Depth + color support",pct(proof?.support)],
        ["Reprojection error",proof?proof.median_px.toFixed(2)+" px":"—"]];
     if(e.guided_checks) evidence.push(["Guided checks",e.guided_checks]);
+    if(proof?.projected) evidence.push(["Final fit","Projected features"]);
     if(proof?.occluded!=null) evidence.push(["Nearer depth",pct(proof.occluded)],["Missing surface",pct(proof.missing)]);
     if(e.alignment) evidence.push(["Local alignment",e.alignment.applied ?
        (1000*e.alignment.translation_m).toFixed(1)+" mm" : "Kept seed pose"]);
