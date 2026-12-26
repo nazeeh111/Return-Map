@@ -11,11 +11,11 @@ from time import perf_counter
 
 import numpy as np
 
-from . import appearance
+from . import appearance, registration
 from .geometry import angle, inverse, rigid
 from .model import Frame, disk_bytes, peak_rss
 from .store import Store, checksum, pack
-from .vision import choose_anchors, compare, match, observe, track
+from .vision import Estimate, choose_anchors, compare, match, observe, track
 
 
 def elapsed(t0):
@@ -91,7 +91,28 @@ def retrieve(store, obs, *, before=None, limit=None, diagnostics=None):
     return best, "verified"
 
 
-def locate(path, frame):
+def refine_verified(store, obs, page, seed, data):
+    """Keep the accepted estimate if the local proposal fails an independent depth check."""
+    proposal = registration.align(obs, seed, data, store.cfg)
+    if proposal is seed:
+        return seed, {"applied": False, "reason": "no_improvement"}
+    _, camera, probe = store.anchors(page)
+    check = Estimate(proposal, 0, 0, 0.0)
+    compare(probe, camera, obs, check)
+    if assess(check, obs.camera) != "verified":
+        return seed, {"applied": False, "reason": "probe_conflict"}
+    change = inverse(seed) @ proposal
+    return proposal, {
+        "applied": True,
+        "translation_m": float(np.linalg.norm(change[:3, 3])),
+        "rotation_rad": angle(change),
+        "overlap": check.overlap,
+        "conflict": check.conflict,
+        "support": check.support,
+    }
+
+
+def locate(path, frame, *, refine=None):
     """Read-only localization from a fresh segment. A refusal has no invented pose."""
     with Store(path, readonly=True) as store:
         obs = observe(frame, store.cfg)
@@ -100,6 +121,11 @@ def locate(path, frame):
         if match_ is None:
             return {"status": status, "page": None, "pose": None, **diagnostics}
         page, est, world = match_
+        if refine is True or (refine is None and store.cfg.policy == "refined"):
+            local, diagnostics["alignment"] = refine_verified(
+                store, obs, page, est.pose, store.level(page)
+            )
+            world = store.pose(page) @ local
         return {
             "status": status,
             **diagnostics,
@@ -285,7 +311,7 @@ class Mapper:
             created=None,
         )
         if world is None:
-            return None, None
+            return None, None, None
         local = world if page is None else inverse(self.store.pose(page)) @ world
         if info["status"] == "tracked":
             age = self.since_page + 1
@@ -320,6 +346,17 @@ class Mapper:
             else:
                 cache.move_to_end(page)
             info["page_io_ms"] = elapsed(start)
+        if (
+            cfg.policy == "refined"
+            and info["cold"]
+            and info["status"] == "relocalized"
+            and not pressure
+            and cache[page][0] == 0
+        ):
+            start = perf_counter()
+            local, info["alignment"] = refine_verified(self.store, obs, page, local, cache[page][1])
+            world = self.store.pose(page) @ local
+            info["optimization_ms"] = elapsed(start)
         # Compare to the past only. Do this before adding the current page or fusing its pixels.
         if evaluate and cache and pressure < 2 and cfg.policy != "sparse":
             start = perf_counter()
@@ -353,14 +390,14 @@ class Mapper:
             level, points = cache[page]
             data, conflicts = appearance.fuse(points, obs, local)
             info["conflicts"] = conflicts
-            info["optimization_ms"] = elapsed(start)
+            info["optimization_ms"] += elapsed(start)
             start = perf_counter()
             self.store.set_level(page, level, data)
             if level == 0:
                 self.store.set_level(page, 1, appearance.reduce_level(data))
             cache[page] = (level, data)
             info["page_io_ms"] += elapsed(start)
-        return page, local
+        return page, local, world
 
     def process(
         self,
@@ -416,7 +453,7 @@ class Mapper:
                     wait_ms=wait_ms,
                     dropped=dropped,
                 )
-                page, local = self._mapping(
+                page, local, world = self._mapping(
                     obs,
                     frame_id,
                     page,

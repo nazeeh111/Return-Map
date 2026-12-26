@@ -34,6 +34,7 @@ def fingerprint():
         "store",
         "vision",
         "geometry",
+        "registration",
         "appearance",
         "replay",
         "recording",

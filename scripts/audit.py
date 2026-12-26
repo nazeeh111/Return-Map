@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 PINNED = {
+    "docs/station.png": "e440c4efd1e79db0c6977c2b519d1c74c30d8cc395c1e462f4748455aa06d812",
     "src/returnmap/viewer/PublicSans-Regular.woff2": "f3931c3c3ec5301043634ac8f39bcfa7b30d29181864f2fd0c3e6796feacc471",
     "src/returnmap/viewer/PublicSans-SemiBold.woff2": "f99ffc265cc790e0f058a9f430a465c88996008327abb0f8561cb713add40d73",
     "src/returnmap/viewer/OFL.txt": "157a9e77f7580246e97c769490e2e977ae94399f9d30f4556015c41fe8c28bac",
@@ -63,7 +64,7 @@ def source(name, raw):
             hashlib.sha256(raw).hexdigest() == PINNED[name],
             f"recheck provenance and license for {name}",
         )
-    if path.suffix == ".woff2":
+    if path.suffix in (".woff2", ".png") and name in PINNED:
         return
     raw.decode("utf-8")
     require(not SECRETS.search(raw), f"possible private data in {name}")
@@ -182,7 +183,7 @@ def main():
     files = checkout()
     report = {
         "reviewed": len(files),
-        "renderer_and_font_pins": len(PINNED),
+        "renderer_font_and_figure_pins": len(PINNED),
         "archives": {Path(name).name: audit_archive(Path(name), files) for name in sys.argv[1:]},
     }
     print(json.dumps(report, indent=2))

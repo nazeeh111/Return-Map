@@ -108,6 +108,7 @@ def snapshot(store, *, max_points=54000, max_frames=4096):
                 "resident_ids",
                 "coarse_ids",
                 "evidence",
+                "alignment",
                 "rival",
                 "searched",
                 "appearance_bytes",

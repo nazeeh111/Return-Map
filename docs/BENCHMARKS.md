@@ -2,6 +2,20 @@
 
 Read the [evaluation protocol](PROTOCOL.md) before interpreting a score. Only runs with actual measurements belong in the results. A paper table, synthetic station replay or locally named control cannot stand in for an unavailable upstream method.
 
+## Generated station
+
+Exercise both recorded import paths using the generated sensor fixture. Each command creates a new directory.
+
+```sh
+python scripts/smoke.py work/station
+python scripts/smoke.py work/stereo --stereo
+node tests/viewer.cjs work/station/portable.html
+node examples/render.cjs work/station/portable.html work/orbit.png
+node examples/preview.cjs work/station/portable.html work/figure.svg
+```
+
+The figure reads the camera matrices, samples and frame evidence from the exported snapshot. It contains no external images or scripts. The repository PNG was rasterized with [resvg 0.51.0](https://github.com/linebender/resvg/releases/tag/v0.51.0). Run `resvg work/figure.svg work/figure.png` for a local copy. Font rendering, calibrated depth and feature selection can vary with the installed libraries.
+
 ## Recordings
 
 Inputs are supplied separately under their own terms. [Input hashes](inputs.json) pin exactly what was used. No hosted data is fetched by the mapper or by the evaluation scripts.
@@ -35,6 +49,15 @@ python scripts/retention.py "$route" "$source_dir" "$reference" work/lounge-anch
 The brace expansion above requires Bash or Zsh. Use the same options for every method. `measure.py` writes an event trace, run metadata and, for the built-in methods, a map. Sensor file hashing occurs after the timed interval. The scorer rejects a mismatched input or reference digest. A prefix or stride experiment cannot qualify as a full journey. An unpaced run uses `--hz 0`. Processing time is sensitive to hardware, file caches and unrelated load. The trace and map can reveal the private route. Keep both out of version control.
 
 `retention.py` changes only the selected descriptors and coordinates on a common set of pages. The experiment measures each policy in its own process and reports retrieval through pose verification separately from the cost through a successful single-page render. Use the same prefix and odd offset per policy. Prescribed development prefixes are 360 TUM and 186 Karlsruhe inputs. Confirmation prefixes are 1,500 Lounge and 796 KITTI inputs. Add `--anchors 64 --delta 5` with a fresh output directory to reproduce the sensitivity check. Only the scorer sees the reference. The input and reference digests are both checked after generating predictions.
+
+For the supplementary paired alignment, give the scorer the unchanged `common.rmap` made by the corresponding retention run. It verifies the prefix receipts and saves both sets of predictions before reading the reference.
+
+```sh
+python scripts/align_returns.py "$route" "$source_dir" "$reference" \
+  work/lounge-anchors/common.rmap work/lounge-alignment
+```
+
+Pass `--delta 5` with the 64-anchor map for the stress condition. The next-neighbour condition uses the default offset of one.
 
 ## External sparse baseline
 

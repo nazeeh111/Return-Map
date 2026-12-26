@@ -178,6 +178,9 @@
        ["Candidates checked",e.searched??"—"],["Proposed page",proof?.page??"—"],
        ["Depth overlap",pct(proof?.overlap)],["Depth + color support",pct(proof?.support)],
        ["Reprojection error",proof?proof.median_px.toFixed(2)+" px":"—"]];
+    if(e.alignment) evidence.push(["Local alignment",e.alignment.applied ?
+       (1000*e.alignment.translation_m).toFixed(1)+" mm" : "Kept seed pose"]);
+    if(e.alignment?.applied) evidence.push(["Aligned disagreement",pct(e.alignment.conflict)]);
     if(e.rival) evidence.push(["Ambiguous with","Page "+e.rival.page]);
     if(e.correction) evidence.push(["Loop residual",e.correction.translation_m.toFixed(3)+" m"]);
     if(e.fidelity) evidence.push(["Render coverage",pct(e.fidelity.coverage)],

@@ -2,6 +2,10 @@
 
 Stream registered RGB-D or rectified stereo into a 3D map, evict detailed pages from RAM, and check whether the camera has returned. The engine runs locally on a CPU. The offline viewer shows the camera path, measured surfaces and gaps, rejected matches, queue pressure and corrections.
 
+![The measured camera path through a generated station. A proposed match with 88 inliers fails the depth check. The next observation recovers page one.](docs/station.png)
+
+*The generated station challenge. On frame 48 the camera sees a similar concourse with different geometry. A frame later it finds the original kiosk.*
+
 Return Map began as SceneMemory. This is a research implementation for recorded input. It can lose tracking, accept a wrong place, and accumulate drift. It does not guarantee a deadline, a process memory ceiling, or safe navigation.
 
 ## Try an eviction and return
@@ -25,7 +29,7 @@ The demo generates a station walk, limits the cache to two pages, and asks for a
 ```sh
 return-map record-demo pairs --stereo --challenge
 return-map replay pairs/journey.jsonl stereo.rmap --log timings.jsonl --render-every 6
-return-map locate stereo.rmap pairs/journey.jsonl
+return-map locate stereo.rmap pairs/journey.jsonl --refine
 return-map export stereo.rmap stereo.html
 return-map export stereo.rmap route.csv
 return-map export stereo.rmap geometry.ply

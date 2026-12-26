@@ -16,12 +16,21 @@ Return Map uses a single SQLite file and a single writer. There is no service, d
 | --- | --- | --- |
 | `balanced` | Spatial round-robin by response | Full local precision, periodic fusion |
 | `distinct` | Same grid and slots with a penalty for descriptors seen in similar earlier keyframes | Same as balanced |
+| `refined` | Balanced, then bounded color and depth alignment on verified cold relocalization | Same as balanced |
 | `compact` | Balanced | Half-precision local coordinates and scale, same sample quota |
 | `paging` | Strongest responses | Plain LRU, no further fusion |
 | `prune` | Balanced | Drop low texture samples and discard fine detail at eviction |
 | `sparse` | Balanced | No appearance |
 
 The equal-cost anchor experiment changes only the anchors on copies of a common map. Whole-journey paging and balanced comparisons also vary fusion. The policies are local controls, independent of named external systems.
+
+## Direct alignment on a return
+
+Use `return-map locate MAP SEGMENT --refine` to try local refinement on a read-only query. Use `--policy refined` when creating a map to also enable it in streaming mode after loss or restart. Both start with the exact same candidate verification as balanced. A rejected or ambiguous place never reaches alignment. The optional step has no effect on ordinary tracking or graph corrections.
+
+For a cold global reacquisition, reuse the full-resolution page about to enter RAM. Sample at most 1,024 Gaussian centres within the existing optimization allocation. A constant stride can alias a grid of features, so the sample locations vary deterministically within equally spaced bins. Ignore centres with more conflicts than support, invalid measurements and points outside the camera. Robust intensity residuals use a median brightness offset. Depth gradients near discontinuities are excluded from the range term. Solve six damped normal equations for a local rotation and translation update at most four times, stopping if the clipped residual rises. The movement limit is 6.5 cm on registered depth or 50 cm on stereo, with a rotation limit of 0.045 radians. The stored depth and intensity probe must still verify the proposal.
+
+Pressure, a missing fine page or too little support leaves the verified seed pose intact. The recorded alignment result includes the displacement and final disagreement. Inlier counts and proposal diagnostics refer to the sparse seed. No optimizer state is saved per Gaussian. Extra work is reported under optimization time. The additional temporary arrays share the optimization workspace, so measured peak RSS can still differ.
 
 ## Budgets and pressure
 
