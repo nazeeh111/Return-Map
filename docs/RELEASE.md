@@ -72,24 +72,19 @@ node tests/report.cjs ../Return-Map-v0.1.0/results.html
 
 ## Publish a checked build
 
-From the clean source checkout, confirm that the remote branch and the release receipt identify the same commit. Check existing releases and tags first. Use a new version for a new build. Keep the asset directory separate from raw recordings, benchmark logs, private snapshots and the local handoff archive.
+The manual publisher targets only `nazeeh111/Return-Map`. The offline command checks the current checkout, Git history, no-reply author and committer addresses, packaged licenses, sensor examples and all 13 assets. It expects a complete Git clone and a trusted release directory. Compare the printed SHA with the intended commit before publishing.
 
 ```sh
-set -eu
-repo=nazeeh111/Return-Map
 sha=$(git rev-parse HEAD)
-python scripts/release.py verify work/assets
-test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$sha"
-gh release list --repo "$repo"
-git ls-remote "https://github.com/$repo.git" refs/tags/v0.1.0
+python scripts/publish.py "$sha" --assets work/assets
 ```
 
-If the tag and release are unused, [create a draft](https://cli.github.com/manual/gh_release_create) with `--target "$sha"` and upload only the verified files. For example, with release notes in `work/release.md` run the following.
+For an authorized maintainer with Git push access and an authenticated GitHub CLI, the following also advances the official main branch and publishes a release. Supply the same reviewed directory as above. For an extracted backup, the directory is `../Return-Map-v0.1.0` in the layout used here.
 
 ```sh
-gh release create v0.1.0 work/assets/* --repo "$repo" --target "$sha" \
-  --draft --title 'Return Map 0.1.0' --notes-file work/release.md
-gh release view v0.1.0 --repo "$repo" --json tagName,targetCommitish,isDraft,assets
+python scripts/publish.py "$sha" --assets work/assets --push --publish
 ```
 
-Match the target, filenames, sizes and available asset digests before [publishing the draft](https://cli.github.com/manual/gh_release_edit) with `gh release edit v0.1.0 --repo "$repo" --draft=false`. Read the tag back with `gh api "repos/$repo/commits/v0.1.0" --jq .sha` and [download](https://cli.github.com/manual/gh_release_download) to a new directory for the checks above. If an upload is interrupted, inspect the draft and existing assets before retrying.
+`--push` accepts only a fast-forward and verifies the resulting branch. `--publish` requires the exact remote commit. It [creates a draft](https://cli.github.com/manual/gh_release_create), validates existing uploads, adds only missing files and checks each [asset's SHA-256 and size](https://docs.github.com/en/rest/releases/assets) before [publishing](https://cli.github.com/manual/gh_release_edit). It then verifies the public tag and branch, [downloads](https://cli.github.com/manual/gh_release_download) the assets to a fresh directory and compares each file with the local checksums before repeating package verification. Neither flag changes repository visibility.
+
+If a transfer is interrupted, rerunning the same command rechecks the current state first. A conflicting target, release description or asset stops the publication. Inspect the draft before resolving any mismatch. Never replace an already published release to update the software. Use a new version. A local verification pass alone cannot confirm a public release.
