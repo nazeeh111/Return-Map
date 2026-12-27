@@ -315,6 +315,7 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `check-ROUTE` | Correction and rollback on the unpaced development maps |
 | `restart-lounge`, `restart-kitti` | [Recover an interrupted geometry update](ENGINE.md#force-an-interrupted-geometry-update) using the named recording |
 | `xyz-extra`, `walk-extra`, `kitti05-extra` | Additional fixed 0.2 Hz trials with all eleven settings |
+| `kitti05-repeat` | Same revision, methods and 0.2 Hz command as `kitti05-extra`, with a fresh output directory and fresh workers. Separate from the primary comparison |
 | `xyz-fast`, `walk-fast`, `kitti05-fast` | The same additional recordings at 10 Hz |
 | `walk-paced`, `ROUTE-background` | Moving foreground check at 0.2 Hz on walking RPY and unpaced on four RGB-D routes |
 | `limited-walk-repair` | Three searches on the repaired walking RPY prefix |

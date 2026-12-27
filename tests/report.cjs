@@ -94,6 +94,12 @@ test("external worker costs distinguish the feeder, startup and shutdown",()=>{
     assert.match(body,/Startup took [\d,.]+ s/);
     assert.match(body,/final processing and shutdown/);
   }
+  const repeat=panels.find(p=>p.id==="kitti05-repeat");
+  if(repeat) {
+    assert.ok(panels.some(p=>p.id==="kitti05-extra"));
+    assert.match(repeat.body,/primary KITTI 05/);
+    assert.ok(!panels[0].body.includes('href="#kitti05-repeat"'));
+  }
   const drive=panels.find(p=>p.id==="kitti05-extra");
   if(drive) {
     assert.match(drive.body,/13,800\.0 s between the first and last/);

@@ -95,6 +95,8 @@ def journey(name, runs, shared=None):
     note = "Fixed-rate replay" if hz else "Unpaced check"
     if name.endswith("-extra"):
         note = "Additional recording"
+    if name == "kitti05-repeat":
+        note = "Secondary repeat"
     if name.endswith("-final"):
         note = "After repair"
     if name.endswith("-low"):
@@ -116,6 +118,8 @@ def journey(name, runs, shared=None):
     if hz and hz < 1:
         summary += f" The source was slowed to one pair every {1 / hz:g} seconds."
     body = f"<p>{summary}</p>" + legend("Pose", "Lost", "Dropped")
+    if name == "kitti05-repeat":
+        body += "<p>A second full run of all eleven methods while the first external tracker was closing. The primary KITTI 05 comparison remains in the overview. Differences in host load, admissions and pressure can change both the map and the trajectory.</p>"
     if motion:
         body += "<p>Walking RPY informed the RGB-D repair. This is a diagnostic comparison. On a motion warning, the tracker reports an uncertain pose and freezes geometry. Check pose error alongside continuity.</p>"
     if stereo:

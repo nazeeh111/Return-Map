@@ -121,6 +121,9 @@ def inventory():
         group(route + "-extra", "journey", route, EXTRA, 0.2, FULL)
         group(route + "-fast", "journey", route, EXTRA, 10, FULL)
         group("limited-" + route, "no_eviction" if route == "walk" else "limited", route, EXTRA)
+    # A complete repeat after the original feeder had stopped emitting poses.
+    # Keep the primary trial in the overview and both in the per-route results.
+    group("kitti05-repeat", "journey", "kitti05", EXTRA, 0.2, FULL)
     group("walk-paced", "journey", "walk", MOTION, 0.2, "balanced background")
     for route in ("walk", "tum", "xyz", "lounge"):
         group(route + "-background", "journey", route, MOTION, 0, "balanced background")
