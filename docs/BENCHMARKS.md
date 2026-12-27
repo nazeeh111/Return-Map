@@ -225,6 +225,8 @@ python scripts/check_correction.py "work/$route-balanced/map.rmap" "work/correct
 
 The correction check requires a dense map with at least three pages. Use `--method filtered` with the timed runner to enable prefiltering with the balanced policy.
 
+To verify a reloaded camera too, add `--recording "$source_dir"` to the correction command. Use a new output directory and the recording with its original clock. The check finds the final page's creation frame by timestamp and sensor fingerprint. It makes two independent guided queries on the closed maps. The corrected world pose must follow the page transform. The matched page's RGB, depth, uncertainty and support hashes must stay identical. This is a self-query of a stored view, separate from withheld-view recovery. Use only the aggregate checks when sharing results.
+
 ## Live worker memory and backpressure
 
 For the first 64 pairs of TUM or Karlsruhe run the following in a separate process per configuration. Both modes use the actual reader and `Live.submit`, copy accepted inputs and request rendering on each accepted frame. Serial waits for every result. Burst submits as soon as the next pair decodes. It can drop input.

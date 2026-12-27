@@ -81,3 +81,34 @@ def test_recover_dirty_pages_on_a_copy_only(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="committed database"):
         verify(stopped, manifest, tmp_path / "bad", expected_digest=b"invalid")
     assert original == (digest(stopped), digest(journal))
+
+
+def test_reopen_and_locate_after_transform_only_correction(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from returnmap.demo import record
+    from returnmap.replay import replay
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from check_correction import query_reopened, run
+
+    path = tmp_path / "before.rmap"
+    manifest = record(tmp_path / "pairs")
+    replay(manifest, path, replace(DEMO_CONFIG, interval=2), limit=8)
+    before = path.read_bytes()
+    out = tmp_path / "correction"
+    result = run(path, out)
+    assert result["blocked_reads"] == 0 and result["appearance_unchanged"]
+    assert result["rollback_verified"] and result["note_error_m"] < 1e-7
+    copy = out / "branch.rmap"
+    changed = copy.read_bytes()
+    query = query_reopened(path, copy, manifest)
+    assert query["page"] == result["pages"]
+    assert query["same_render"] and query["pixels"] > 0
+    assert query["displacement_m"] > 0.01
+    with pytest.raises(RuntimeError, match="did not move"):
+        query_reopened(path, path, manifest)
+    with pytest.raises(ValueError, match="origin"):
+        query_reopened(path, copy, record(tmp_path / "other", seed=26))
+    assert path.read_bytes() == before and copy.read_bytes() == changed

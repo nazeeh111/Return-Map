@@ -12,9 +12,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from returnmap import Mapper, Store
-from returnmap.geometry import transform
+from returnmap import Mapper, Store, locate_and_render
+from returnmap.geometry import inverse, transform
+from returnmap.mapper import fingerprint
 from returnmap.model import disk_bytes, peak_rss
+from returnmap.recording import samples
 
 
 def digest(store, sql):
@@ -27,6 +29,52 @@ def digest(store, sql):
 
 def payloads(store):
     return digest(store, "SELECT checksum FROM appearance ORDER BY id,level")
+
+
+def query_reopened(original, corrected, recording):
+    """Relocalize the last page origin in both closed maps, without a motion prior."""
+    with Store(original, readonly=True) as db:
+        page, stamp, expected = db.db.execute(
+            "SELECT poses.id, stamp, digest FROM poses JOIN events ON events.id=poses.created "
+            "ORDER BY poses.id DESC LIMIT 1"
+        ).fetchone()
+        limit = db.cfg.input_pixels
+    for index, sample in enumerate(samples(recording)):
+        if sample.time == stamp:
+            frame = sample.decode(limit)
+            if fingerprint(frame) == expected:
+                break
+    else:
+        raise ValueError("recording does not contain the last page origin")
+
+    def view(path):
+        cv2.setRNGSeed(42)
+        result, image = locate_and_render(path, frame, guided=True)
+        if result["page"] != page or image is None or not image.measured.any():
+            raise RuntimeError("page origin failed independent verification")
+        with Store(path, readonly=True) as db:
+            world = db.pose(page)
+        signature = hashlib.sha256()
+        for plane in (image.rgb, image.depth, image.uncertainty, image.measured):
+            signature.update(memoryview(plane))
+        return world, np.asarray(result["pose"]), signature.digest(), int(image.measured.sum())
+
+    first, before, old, pixels = view(original)
+    second, after, new, count = view(corrected)
+    if np.allclose(first, second, rtol=0, atol=1e-9):
+        raise RuntimeError("the last page did not move")
+    if old != new or pixels != count:
+        raise RuntimeError("world correction changed the page-local rendering")
+    target = second @ inverse(first) @ before
+    np.testing.assert_allclose(after, target, rtol=0, atol=1e-7)
+    return {
+        "input": index,
+        "page": page,
+        "pixels": pixels,
+        "same_render": True,
+        "displacement_m": float(np.linalg.norm(after[:3, 3] - before[:3, 3])),
+        "max_matrix_error": float(np.max(np.abs(after - target))),
+    }
 
 
 def run(source, out):
