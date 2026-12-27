@@ -66,6 +66,8 @@ Call `engine.stats()` for queue occupancy and measured peak sensor bytes. The ex
 
 ## Evaluation and development
 
+[Read the recorded results and limits](docs/RESULTS.md) for the equal-cost anchor comparison, cold camera queries, repeated driving trial and missed deadlines. Build the [offline report](docs/RESULTS.md) to inspect each method and recording.
+
 [Evaluation protocol](docs/PROTOCOL.md) · [Reproduction and reference systems](docs/BENCHMARKS.md) · [Distribution and licenses](NOTICE.md)
 
 ```sh
