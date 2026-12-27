@@ -264,6 +264,19 @@ python scripts/score.py "$route" "$reference" "work/$route-spz" --spz-lib "$lib"
 
 Use only a trusted bridge you built yourself. The scorer checks its binary digest against the timed run. The adapter converts local right-down-forward coordinates, log scale, opacity logits and degree-zero color, and uses an identity quaternion for each isotropic Gaussian. Observation and conflict counts are preserved in two additional bytes per sample. Storage metrics include that stream. The codec reserves 2 MiB plus 512 bytes per splat of staging and native scratch against the same working limit. RSS is measured independently. The `map.spzdb` benchmark file has its own application identifier, requires the bridge and cannot be mistaken for a portable Return Map. Only use locally produced measurement files.
 
+### Isolate storage effects on the same camera rays
+
+Use the 64-slot catalog from the limited search experiment and the matching private context study directory. This supplementary calculation scores the returned page alone. It checks the input identity and every prefix receipt, repeats the offset-five queries, and requires the original poses, page choices and primary pixel digests. Every accepted cold result in these four cohorts has a reference and passed the pose check.
+
+```sh
+python scripts/compare_payloads.py lounge "$lounge" work/results/ret-lounge-hard/common.rmap \
+  work/results/context-lounge --spz-lib "$lib"
+```
+
+Use the corresponding recording and context directory on each route. Use `ret-kitti-hard` for KITTI 09 and `limited-kitti05` and `limited-bedroom` for the other two catalogs. Omit `--spz-lib` for half precision and coarse levels alone.
+
+The full, fused payload is converted once per query. Half precision quantizes position and scale. The coarse option loads the existing lower-resolution level. SPZ round-trips a fine page through the reference bridge. Each comparison uses only valid input rays measured by both renders. Report mean per-view changes relative to full precision on that intersection. Also report the number of lost and added pixels against the full page. A blank intersection contributes no fidelity score. Bytes count a single retrieved level per response, including the SPZ side stream. These values isolate display effects and exclude SQLite overhead, repeated fusion, independent tracking and serving latency.
+
 ## GPU systems
 
 No CUDA-capable device or NVIDIA toolchain was available on the Apple Silicon evaluation host. None of these projects' numbers are imported. Their native pipelines and hardware requirements prevent a like-for-like run here.

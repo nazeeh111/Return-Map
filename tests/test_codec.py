@@ -88,3 +88,38 @@ def test_reference_spz_round_trip(tmp_path, request, monkeypatch):
         assert good["cold"] and good["page"] == 1 and good["fidelity"]["coverage"] > 0.65
         assert engine.store.check()["frames"] == 3
     assert codec.report()["writes"] >= 3 and codec.report()["reads"] >= 2
+
+
+def test_codec_fidelity_uses_only_mutually_measured_valid_pixels(monkeypatch):
+    from types import SimpleNamespace
+
+    from returnmap import Render
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from compare_payloads import paired
+
+    obs = SimpleNamespace(rgb=np.zeros((2, 3, 3), np.uint8), depth=np.ones((2, 3), np.float32))
+    obs.depth[0, 0] = 0
+    primary = Render(
+        np.full_like(obs.rgb, 10),
+        obs.depth + 0.25,
+        np.array([[True, True, True], [False, False, False]]),
+        np.zeros_like(obs.depth),
+    )
+    candidate = Render(
+        np.full_like(obs.rgb, 20),
+        obs.depth + 0.5,
+        np.array([[True, True, False], [True, True, False]]),
+        np.zeros_like(obs.depth),
+    )
+    candidate.rgb[1, :] = 255
+    primary.rgb[0, 2] = 255
+    candidate.depth[0, 0] = 1000
+    score = paired(obs, primary, candidate)
+    assert (score["common"], score["visible"], score["coverage"]) == (1, 3, 0.6)
+    assert score["psnr_db"] == pytest.approx(-20 * np.log10(2))
+    assert score["depth_rmse_m"] == pytest.approx(0.25)
+    candidate.measured[0, 1] = False
+    missing = paired(obs, primary, candidate)
+    assert missing["common"] == 0 and missing["visible"] == 2
+    assert missing["psnr_db"] is None and missing["depth_rmse_m"] is None

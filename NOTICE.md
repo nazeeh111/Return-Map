@@ -28,4 +28,4 @@ The upstream [Pocket-SLAM rasterizer](https://github.com/UMN-ZhaoLab/Pocket-SLAM
 
 No raw sensor recording, private trajectory, real-world map or reference file ships here. [KITTI](https://www.cvlibs.net/datasets/kitti/) is published under CC BY-NC-SA 3.0. For other recordings consult each source in the [benchmark guide](docs/BENCHMARKS.md). The project license does not relicense recordings, external projects or third-party assets.
 
-Run `python scripts/audit.py dist/*` from a checkout after building to check the inventory and compare archive contents to the reviewed source. This is a scoped distribution check. It cannot determine the licensing history of arbitrary future contributions.
+Run `python scripts/audit.py dist/*.whl dist/*.tar.gz` from a checkout after building to check the inventory and compare archive contents to the reviewed source. This is a scoped distribution check. It cannot determine the licensing history of arbitrary future contributions.

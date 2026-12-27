@@ -52,4 +52,44 @@ Release verification also requires the shared-frame trajectory comparison for ev
 
 The optional SPZ integration test is skipped unless you add `--spz-lib PATH` and explicitly name the `tests` directory. The JavaScript tests check the software rasterizer and control behavior with a canvas sink. They do not test a browser's layout. The procedural demo must pass for both registered depth and stereo, including the decoy and a cold restart. The test that kills a writer uses a disposable database.
 
-The release utility performs local checks only. It excludes build environments, private work directories, system binaries, third-party comparison implementations, the ORB vocabulary, original journey recordings, traces, physical maps and model weights. The only images and map in the example package come from the procedural station generator. See the [distribution inventory](../NOTICE.md). No benchmark results are fetched at install time.
+The release utility performs local checks only. It excludes build environments, private work directories, system binaries, third-party comparison implementations, the ORB vocabulary, original journey recordings, traces, physical maps and model weights. All images and maps in the example package come from the procedural station generator. See the [distribution inventory](../NOTICE.md). No benchmark results are fetched at install time.
+
+## Verify an offline handoff
+
+If you received a local archive and Git bundle together, keep them in a fresh directory with `SHA256SUMS-v0.1.0`. The ZIP contains the same 13 named release files. The Git bundle preserves the original measurement commits, so reproduction instructions that use an earlier revision still work without a network connection. A local tag or archive alone cannot establish that a GitHub release exists.
+
+```sh
+shasum -a 256 -c SHA256SUMS-v0.1.0
+unzip Return-Map-v0.1.0.zip
+git clone Return-Map-v0.1.0.bundle source
+cd source
+git bundle verify ../Return-Map-v0.1.0.bundle
+git fsck --full
+python -m pip install ../Return-Map-v0.1.0/*.whl
+python scripts/release.py verify ../Return-Map-v0.1.0
+node tests/report.cjs ../Return-Map-v0.1.0/results.html
+```
+
+## Publish a checked build
+
+From the clean source checkout, confirm that the remote branch and the release receipt identify the same commit. Check existing releases and tags first. Use a new version for a new build. Keep the asset directory separate from raw recordings, benchmark logs, private snapshots and the local handoff archive.
+
+```sh
+set -eu
+repo=nazeeh111/Return-Map
+sha=$(git rev-parse HEAD)
+python scripts/release.py verify work/assets
+test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$sha"
+gh release list --repo "$repo"
+git ls-remote "https://github.com/$repo.git" refs/tags/v0.1.0
+```
+
+If the tag and release are unused, [create a draft](https://cli.github.com/manual/gh_release_create) with `--target "$sha"` and upload only the verified files. For example, with release notes in `work/release.md` run the following.
+
+```sh
+gh release create v0.1.0 work/assets/* --repo "$repo" --target "$sha" \
+  --draft --title 'Return Map 0.1.0' --notes-file work/release.md
+gh release view v0.1.0 --repo "$repo" --json tagName,targetCommitish,isDraft,assets
+```
+
+Match the target, filenames, sizes and available asset digests before [publishing the draft](https://cli.github.com/manual/gh_release_edit) with `gh release edit v0.1.0 --repo "$repo" --draft=false`. Read the tag back with `gh api "repos/$repo/commits/v0.1.0" --jq .sha` and [download](https://cli.github.com/manual/gh_release_download) to a new directory for the checks above. If an upload is interrupted, inspect the draft and existing assets before retrying.
