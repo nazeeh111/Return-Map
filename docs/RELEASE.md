@@ -72,14 +72,14 @@ node tests/report.cjs ../Return-Map-v0.1.0/results.html
 
 ## Publish a checked build
 
-The manual publisher targets only `nazeeh111/Return-Map`. The offline command checks the current checkout, Git history, no-reply author and committer addresses, packaged licenses, sensor examples and all 13 assets. It expects a complete Git clone and a trusted release directory. Compare the printed SHA with the intended commit before publishing.
+Network publication requires `main` tracking `origin/main`, with a single fetch and push destination of `https://github.com/nazeeh111/Return-Map.git`. The offline checks also work on a restored bundle. A bundle clone alone has no GitHub publishing destination. The offline command checks the current checkout, Git history, no-reply author and committer addresses, packaged licenses, sensor examples and all 13 assets. It expects a complete Git clone and a trusted release directory. Compare the printed SHA with the intended commit before publishing.
 
 ```sh
 sha=$(git rev-parse HEAD)
 python scripts/publish.py "$sha" --assets work/assets
 ```
 
-For an authorized maintainer with Git push access and an authenticated GitHub CLI, the following also advances the official main branch and publishes a release. Supply the same reviewed directory as above. For an extracted backup, the directory is `../Return-Map-v0.1.0` in the layout used here.
+For an authorized maintainer with Git push access and an authenticated GitHub CLI, the following also advances the official main branch and publishes a release. Supply the same reviewed directory as above. When using extracted assets, run this from the authorized project checkout at the same revision and supply the path to the extracted asset directory.
 
 ```sh
 python scripts/publish.py "$sha" --assets work/assets --push --publish

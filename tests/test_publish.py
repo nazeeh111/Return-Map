@@ -31,15 +31,13 @@ def test_no_personal_author_or_committer(publisher):
             publisher.check_authors(bad)
 
 
-def test_git_roundtrip_through_local_bare_repo(publisher, tmp_path, monkeypatch):
+def test_local_preflight_checks_intermediate_blobs(publisher, tmp_path, monkeypatch):
     folder = tmp_path / "src"
-    remote = tmp_path / "destination.git"
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
     git("init", "-q", "-b", "main", str(folder))
-    git("init", "-q", "-b", "main", "--bare", str(remote))
     for name, value in (
         ("user.name", "Writer"),
         ("user.email", "123+writer@users.noreply.github.com"),
@@ -50,25 +48,71 @@ def test_git_roundtrip_through_local_bare_repo(publisher, tmp_path, monkeypatch)
     tracked.write_text("before")
     git("-C", str(folder), "add", "README.md")
     git("-C", str(folder), "commit", "-qm", "base")
-    git("-C", str(folder), "push", "-q", str(remote), "main")
     tracked.write_text("after")
     git("-C", str(folder), "commit", "-qam", "second")
     sha = git("-C", str(folder), "rev-parse", "HEAD")
     monkeypatch.setattr(publisher, "ROOT", folder)
-    monkeypatch.setattr(publisher, "REMOTE", str(remote))
     monkeypatch.setattr(publisher, "checkout", lambda: {"README.md": tracked.read_bytes()})
     publisher.preflight(sha)
-    publisher.push(sha)
-    publisher.push(sha)
-    assert git("-C", str(remote), "rev-parse", "main") == sha
-    assert not git("-C", str(remote), "tag", "--list")
     tracked.write_bytes(b"opaque\x00data")
     git("-C", str(folder), "commit", "-qam", "intermediate")
     tracked.write_text("after")
     git("-C", str(folder), "commit", "-qam", "later")
     with pytest.raises(ValueError, match="historical binary"):
         publisher.preflight(git("-C", str(folder), "rev-parse", "HEAD"))
-    assert git("-C", str(remote), "rev-parse", "main") == sha
+
+
+def test_only_configured_main_and_verified_fast_forward(publisher, monkeypatch):
+    old, new = "a" * 40, "b" * 40
+    allowed = {
+        ("symbolic-ref", "HEAD"): "refs/heads/main",
+        ("for-each-ref", "--format=%(upstream)", "refs/heads/main"): "refs/remotes/origin/main",
+        ("remote", "get-url", "--all", "origin"): publisher.REMOTE,
+        ("remote", "get-url", "--push", "--all", "origin"): publisher.REMOTE,
+        ("config", "--bool", "--default=false", "--get", "remote.origin.mirror"): "false",
+        ("rev-parse", "HEAD"): new,
+        ("merge-base", "--is-ancestor", old, new): "",
+        ("diff", "--check", old, new): "",
+    }
+    writes = []
+    remote = old
+    stale = False
+
+    def git(program, *args):
+        nonlocal remote
+        assert program == "git"
+        if args[:2] == ("ls-remote", "origin"):
+            return f"{remote}\trefs/heads/main"
+        if "push" in args:
+            assert args == (
+                "-c",
+                "push.followTags=false",
+                "push",
+                "--recurse-submodules=no",
+                "origin",
+                f"{new}:refs/heads/main",
+            )
+            writes.append(args)
+            if not stale:
+                remote = new
+            return ""
+        return allowed[args]
+
+    monkeypatch.setattr(publisher, "command", git)
+    for cmd, value in list(allowed.items())[:6]:
+        allowed[cmd] = value + "\nunexpected"
+        with pytest.raises(ValueError):
+            publisher.push(new)
+        allowed[cmd] = value
+    assert not writes
+    stale = True
+    with pytest.raises(ValueError, match="remote main differs"):
+        publisher.push(new)
+    assert len(writes) == 1
+    stale = False
+    publisher.push(new)
+    publisher.push(new)
+    assert len(writes) == 2 and remote == new
 
 
 def test_interrupted_upload_checks_all_remote_assets_and_download(publisher, tmp_path, monkeypatch):

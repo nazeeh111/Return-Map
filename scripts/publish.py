@@ -66,12 +66,30 @@ def preflight(sha):
             require(not SECRETS.search(value), "private text in Git history")
 
 
-def refs():
+def check_destination():
+    """Validate both fetch and push routes, including Git URL rewrites and pushurl."""
+    require(command("git", "symbolic-ref", "HEAD") == "refs/heads/main", "main must be checked out")
     require(
-        command("git", "ls-remote", "--get-url", REMOTE) == REMOTE, "unexpected Git URL rewrite"
+        command("git", "for-each-ref", "--format=%(upstream)", "refs/heads/main")
+        == "refs/remotes/origin/main",
+        "main must track origin/main",
     )
+    for mode in ((), ("--push",)):
+        require(
+            command("git", "remote", "get-url", *mode, "--all", "origin") == REMOTE,
+            "unexpected origin URL or additional destination",
+        )
+    require(
+        command("git", "config", "--bool", "--default=false", "--get", "remote.origin.mirror")
+        == "false",
+        "refusing to mirror refs",
+    )
+
+
+def refs():
+    check_destination()
     rows = command(
-        "git", "ls-remote", REMOTE, "refs/heads/main", f"refs/tags/{TAG}", f"refs/tags/{TAG}^{{}}"
+        "git", "ls-remote", "origin", "refs/heads/main", f"refs/tags/{TAG}", f"refs/tags/{TAG}^{{}}"
     )
     result = {name: sha for sha, name in (row.split() for row in rows.splitlines())}
     require("refs/heads/main" in result, "remote main missing")
@@ -84,7 +102,17 @@ def push(sha):
     if head != sha:
         command("git", "merge-base", "--is-ancestor", head, sha)
         command("git", "diff", "--check", head, sha)
-        command("git", "-c", "push.followTags=false", "push", REMOTE, f"{sha}:refs/heads/main")
+        check_destination()
+        require(command("git", "rev-parse", "HEAD") == sha, "local main changed")
+        command(
+            "git",
+            "-c",
+            "push.followTags=false",
+            "push",
+            "--recurse-submodules=no",
+            "origin",
+            f"{sha}:refs/heads/main",
+        )
     require(refs()[0] == sha, "remote main differs")
     print(f"https://github.com/{REPO}/commit/{sha}", flush=True)
 
