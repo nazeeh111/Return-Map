@@ -141,3 +141,15 @@ test("paired views separate query coverage, new support and worker cost",()=>{
     }
   }
 });
+
+test("interrupted prefixes stay separate from whole journeys",()=>{
+  const stops=panels.filter(p=>p.dataset.family==="Interruptions");
+  if(!stops.length)return;
+  assert.deepEqual(stops.map(p=>p.id).sort(),["bedroom-color","bedroom-long"]);
+  for(const p of stops){
+    assert.match(p.body,/first 8,009 of 21,931/);
+    assert.ok(panels[0].body.includes('href="#'+p.id+'"'));
+    assert.ok(!p.body.includes("Methods finished"));
+    assert.match(p.body,/No completion/);
+  }
+});

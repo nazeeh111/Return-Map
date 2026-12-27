@@ -382,9 +382,7 @@ def test_query_resources_need_comparable_pixels_order_and_inputs(study_module):
 
 
 def test_checkpoint_merge_preserves_evidence_and_rechecks_cross_batch_links(study_module):
-    path = study_module.ROOT / "docs" / "results.json"
-    if not path.exists():
-        path = path.with_name("trials.json")
+    path = study_module.ROOT / "docs" / "trials.json"
     data = json.loads(path.read_text())
     selected = "context-lounge"
     item = data["groups"].pop(selected)
@@ -403,3 +401,75 @@ def test_checkpoint_merge_preserves_evidence_and_rechecks_cross_batch_links(stud
     item["data"]["shared_map_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="differs from 64-anchor"):
         study_module.merge(data, supplement, partial=True)
+
+
+def test_interruptions_are_separate_and_immutable(study_module):
+    from endurance import attach
+
+    folder = study_module.ROOT / "docs"
+    checkpoint = json.loads((folder / "trials.json").read_text())
+    result = json.loads((folder / "results.json").read_text())
+    observations = result["interruptions"]
+    assert attach(checkpoint, observations) == result
+    assert result["groups"] == checkpoint["groups"]
+    with pytest.raises(ValueError, match="missing runs"):
+        study_module.validate(checkpoint)
+    with pytest.raises(ValueError, match="unexpected study fields"):
+        study_module.validate(dict(result, schema=study_module.SCHEMA))
+    with pytest.raises(ValueError, match="missing interruption"):
+        attach(checkpoint, {"bedroom-long": observations["bedroom-long"]})
+    with pytest.raises(ValueError, match="interrupted inventory"):
+        attach({**checkpoint, "groups": dict(list(checkpoint["groups"].items())[1:])}, observations)
+    for name, item in observations.items():
+        assert item["matched_offers"] == 8009 < item["planned_offers"]
+        for run in item["data"]:
+            assert not (
+                {"completed", "entire_route", "map_bytes", "peak_rss_bytes"} & run["metrics"].keys()
+            )
+        for field, value in (("completed", True), ("offered", 21931), ("corrected_ate_m", 0.0)):
+            changed = deepcopy(observations)
+            changed[name]["data"][0]["metrics"][field] = value
+            with pytest.raises(ValueError):
+                study_module.check_interruptions(changed, checkpoint["inputs"]["bedroom"])
+
+
+def test_interruptions_reject_mixed_times_and_torn_or_duplicate_rows(study_module, tmp_path):
+    from endurance import load_rows
+
+    path = tmp_path / "trace.jsonl"
+    dropped = {"input": 1, "backlog": 2, "status": "dropped"}
+    first = {
+        "input": 0,
+        "backlog": 1,
+        "status": "lost",
+        "time": 0.0,
+        "pose": None,
+        "wait_ms": 0,
+        "latency_ms": 2.4,
+        "peak_rss_bytes": 8192,
+    }
+
+    def save(*rows):
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    save(dropped, first)
+    assert load_rows(path, 3) == [first, dropped]
+    with pytest.raises(ValueError, match="interrupted trace"):
+        load_rows(path, 2)
+    for edits in (
+        {"input": 1},
+        {"input": -1},
+        {"backlog": 3},
+        {"time": 2.0},
+        {"wait_ms": -1},
+        {"pose": []},
+        {"status": "tracked"},
+    ):
+        save(dropped, {**first, **edits})
+        with pytest.raises(ValueError):
+            load_rows(path, 3)
+    save(first, dropped)
+    with path.open("a") as f:
+        f.write("{")
+    with pytest.raises(ValueError):
+        load_rows(path, 4)

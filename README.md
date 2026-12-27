@@ -8,6 +8,10 @@ Stream registered RGB-D or rectified stereo into a 3D map, evict detailed pages 
 
 Return Map began as SceneMemory. This is a research implementation for recorded input. It can lose tracking, accept a wrong place, and accumulate drift. It does not guarantee a deadline, a process memory ceiling, or safe navigation.
 
+[Run the example](#try-an-eviction-and-return) · [Import a recording](#bring-a-recording) · [Measured results](docs/RESULTS.md) · [Check a release](docs/RELEASE.md)
+
+On the two primary recordings, guided search recovered **177 of 185** withheld views with 64 anchors per page. The first pass alone recovered 136 on the same maps. The wider search costs time and accepted a wrong later pose on KITTI 09. **No 10 Hz journey finished** on the evaluation host. See the [evidence and limits](docs/RESULTS.md#what-a-second-search-buys).
+
 ## Try an eviction and return
 
 Use Python 3.10 or later. From the repository root, install into a fresh environment. The commands below use a POSIX shell.
@@ -25,6 +29,8 @@ Open `station.html` locally. Switch to **Memory** and click **Next eviction**. T
 
 The demo generates a station walk, limits the cache to two pages, and asks for a match after leaving the kiosk behind. A passing run must evict the starting page, withhold a pose at the lookalike, recover the original page from a different viewpoint and locate it again after closing the writer. It exits nonzero if a check fails. It uses no downloaded scenes. Add `--stereo` to exercise a rectified pair and a lookalike with different disparity.
 
+For a loop with a page-attached note, run `python examples/loop.py loop-example` and open `loop-example/loop.html`. The example checks that the note followed the measured surface after correction and restart.
+
 ## Bring a recording
 
 ```sh
@@ -37,7 +43,7 @@ return-map export stereo.rmap geometry.ply
 return-map export stereo.rmap portable.rmap
 ```
 
-The query starts at the lookalike and checks at most two inputs. Only a verified place can create `return.png`. Its alpha channel is zero at unmeasured pixels. The command reads the selected page without adding the query to the map. For an array-based query, use [locate_and_render](docs/INPUTS.md#read-only-camera-view).
+The query starts at the lookalike and checks at most two inputs. Only a verified place can create `return.png`. Its alpha channel is zero at unmeasured pixels. The command reads the selected page without adding the query to the map. Add `--context` to fill some gaps from directly connected measured pages. New pixels have lower confidence. Original measurements stay intact. For an array-based query, use [locate_and_render](docs/INPUTS.md#read-only-camera-view).
 
 Use `return-map replay PATH MAP` with a KITTI greyscale sequence, TUM RGB-D folder, Stanford Lounge, Redwood Bedroom, Karlsruhe drive or a [calibrated image manifest](docs/INPUTS.md). Without `--hz` the importer processes all selected frames sequentially. Add `--hz 10` for a fixed-rate test with a finite queue and counted drops. For long imports use `--resume` with the same recording. Use `--segment` when a new clock and lost motion prior are intentional. Output paths must be new.
 
@@ -66,7 +72,7 @@ Call `engine.stats()` for queue occupancy and measured peak sensor bytes. The ex
 
 ## Evaluation and development
 
-[Read the recorded results and limits](docs/RESULTS.md) for the equal-cost anchor comparison, cold camera queries, repeated driving trial and missed deadlines. Build the [offline report](docs/RESULTS.md) to inspect each method and recording.
+[Read the recorded results and limits](docs/RESULTS.md) for the equal-cost anchor comparison, cold camera queries, repeated driving trial and missed deadlines. Open `results.html` from the release package or build it locally to inspect each method and recording.
 
 [Evaluation protocol](docs/PROTOCOL.md) · [Reproduction and reference systems](docs/BENCHMARKS.md) · [Distribution and licenses](NOTICE.md)
 
@@ -74,6 +80,9 @@ Call `engine.stats()` for queue occupancy and measured peak sensor bytes. The ex
 python -m pip install -e '.[test]'
 python -m pytest
 node --test tests/viewer.cjs
+mkdir -p work
+python scripts/report.py docs/results.json work/results.html
+node tests/report.cjs work/results.html
 python scripts/audit.py
 ```
 

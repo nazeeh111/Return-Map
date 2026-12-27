@@ -710,7 +710,85 @@ def verify(kind, data):
     return "Checks", "Correction rollback", body
 
 
-def overview(groups):
+def interrupted_panel(name, item):
+    """Keep missing endpoints out of the complete-journey tables."""
+    n, planned = item["matched_offers"], item["planned_offers"]
+    arm = "Color" if name == "bedroom-color" else "Tracking"
+    title = f"{arm} · interrupted at 0.4 Hz"
+    body = (
+        f'<section id="{name}" data-family="Interruptions" data-route="Redwood Bedroom" '
+        f'data-name="{title}" data-code="{name}">'
+        f'<div class="head"><h1>Redwood Bedroom</h1><small>{title}</small></div>'
+        f"<p>Workers stopped before closing their runs. The first {n:,} of {planned:,} "
+        "scheduled offers are shared by all twelve logs. Extra logged offers after this "
+        "cutoff are excluded. The rest of the route has no score. No completion, final map "
+        "size, full-run peak or corrected trajectory can be inferred.</p>"
+        "<p>Rate and method names come from the launch plan. No closing receipts exist. "
+        "RAM is the largest logged process sample. For ORB-SLAM2 it excludes its separate "
+        "sensor feeder. Map size is the last sampled database size in the prefix.</p>"
+    )
+    timing, accuracy, appearance = [], [], []
+    for run in item["data"]:
+        key, m = run["method"], run["metrics"]
+        timing.append(
+            [
+                method(key),
+                cell(run["rows_logged"]),
+                cell(m["tracked"]),
+                cell(m["lost"]),
+                cell(m["dropped"]),
+                cell(m["peak_waiting"]),
+                stat(m, "latency_ms", 0, "p95"),
+                cell(m["over_deadline"]),
+                cell(m["observed_rss_bytes"], 1, 1 / MIB),
+                cell(m.get("last_disk_bytes"), 1, 1 / MIB),
+            ]
+        )
+        pair = item["common_poses"].get(key, {})
+        accuracy.append(
+            [
+                method(key),
+                cell(m["online_ate_m"], 3),
+                cell(pair.get("shared")),
+                cell(pair.get("balanced_ate_m"), 3),
+                cell(pair.get("method_ate_m"), 3),
+                cell(m.get("evictions")),
+                cell(m.get("cold_correct")),
+                cell(m.get("cold_wrong")),
+            ]
+        )
+        if key != "orb2":
+            appearance.append(
+                [
+                    method(key),
+                    stat(m, "coverage", 0, "n"),
+                    stat(m, "coverage", 1, "mean", 100),
+                    stat(m, "psnr_db"),
+                    stat(m, "depth_rmse_m", 3),
+                    stat(m, "loop_before_m", 3),
+                    stat(m, "loop_after_m", 3),
+                ]
+            )
+    body += table(
+        "Partial logs · shared prefix only",
+        "Method|Logged|Posed|Lost|Dropped|Queue|p95 ms|Over 100 ms|RAM MiB|Map MiB",
+        timing,
+    )
+    body += table(
+        "Online positions in the prefix",
+        "Method|ATE m|Shared|Base m|Method m|Evictions|Cold correct|Cold wrong",
+        accuracy,
+    )
+    body += "<p>Shared positions use only frames tracked by that method and the balanced baseline. Both errors use independent rigid alignments. A method can have low error on a short subset.</p>"
+    body += table(
+        "Measured overlap and local loop residual",
+        "Method|Renders|Coverage %|PSNR dB|Depth RMSE m|Before m|After m",
+        appearance,
+    )
+    return body + "</section>"
+
+
+def overview(groups, interruptions=None):
     """Link one full matched comparison per route and rate, keeping reruns separate."""
     trials, returns = [], []
     for name, group in groups.items():
@@ -764,7 +842,13 @@ def overview(groups):
             "Route|Hz|Methods finished|Complete|Posed|Dropped|p95 ms|RAM MiB|ATE m",
             trials,
         )
-        body += "<p>The 0.2 and 0.4 Hz feeds slow the source. The 10 Hz feed stresses admission. The comparison uses the 11-method runs for Lounge, KITTI and the additional recordings. The Bedroom endurance trial used ten methods. Earlier runs and repairs have separate panels in Journeys.</p>"
+        body += "<p>Low rates slow the source. The 10 Hz feed stresses admission. Earlier runs and repairs have separate panels in Journeys.</p>"
+        if interruptions:
+            body += (
+                "<p><strong>Two interrupted trials.</strong> Both 0.4 Hz Bedroom groups stopped early. "
+                'Inspect the shared prefix in the <a href="#bedroom-long">tracking</a> and '
+                '<a href="#bedroom-color">color</a> panels. Neither counts as a completed journey.</p>'
+            )
     if returns:
         body += table(
             "Same map, 64 anchors per page",
@@ -782,7 +866,9 @@ def overview(groups):
 
 def render(bundle):
     groups = bundle["groups"]
-    blocks = overview(groups)
+    stops = bundle.get("interruptions", {})
+    blocks = overview(groups, stops)
+    blocks.extend(interrupted_panel(name, item) for name, item in stops.items())
     for name, g in groups.items():
         kind, route, data = g["kind"], g["route"], g["data"]
         if kind == "journey":

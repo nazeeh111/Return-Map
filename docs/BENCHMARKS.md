@@ -305,7 +305,7 @@ Future comparisons need a common supported sensor representation, a matched acqu
 | `lounge-fast`, `kitti-fast`, `bedroom-fast` | All eleven configurations at 10 Hz |
 | `lounge-unpaced`, `kitti-unpaced` | Continuity without deadline admission, balanced and guided |
 | `render-lounge`, `render-kitti` | Renderer comparison on each unpaced balanced map |
-| `bedroom-long`, `bedroom-color` | 0.4 Hz endurance trial, then a concurrent balanced and filtered pair |
+| `bedroom-long`, `bedroom-color` | 0.4 Hz endurance comparison and a simultaneous balanced and filtered pair. Both interrupted |
 | `ret-ROUTE`, `align-ROUTE` | Primary anchor and direct alignment checks. Append `-dev2` for TUM and Karlsruhe |
 | `ret-ROUTE-hard`, `align-ROUTE-hard` | 64 anchors, offset five. Use the same map per pair |
 | `recovery-ROUTE` | Later-probe guided comparison on Lounge, KITTI and Bedroom |
@@ -333,12 +333,31 @@ The original scorer used the text matrices as distributed. Some estimated rotati
 
 ```sh
 python scripts/check_rotations.py work/results lounge "$lounge/lounge_trajectory.log"
-python scripts/check_rotations.py work/results bedroom "$bedroom/bedroom.log"
+python scripts/check_rotations.py work/results bedroom "$bedroom/bedroom.log" --partial
 python scripts/check_rotations.py work/results kitti "$poses09"
 python scripts/check_rotations.py work/results kitti05 "$poses05"
 ```
 
 Comparisons count predictions, including repeated estimates of the same input by different methods. The sensitivity check covers cold journey matches and accepted independent queries. It does not estimate reference accuracy. ATE compares positions, which are unchanged.
+
+### Interrupted endurance logs
+
+A normal collection requires all 93 planned groups, including complete 0.4 Hz Bedroom receipts. In this release the [scored checkpoint](trials.json) preserves 91 groups. The [release measurements](results.json) use a distinct schema with the same 91 groups plus two named interruptions. You can verify these aggregates without any sensor download.
+
+```sh
+python scripts/study.py --verify docs/trials.json --partial
+python scripts/study.py --verify docs/results.json
+python scripts/report.py docs/results.json results.html
+node tests/report.cjs results.html
+```
+
+The interruption diagnostic reads the ten logs under `bedroom-long/METHOD/trace.jsonl` and two under `bedroom-color/METHOD/trace.jsonl`. The original input, reference and traces are private to the measurement workspace. Run this only after the workers have stopped. Use a fresh output path.
+
+```sh
+python scripts/endurance.py work/results "$bedroom" "$bedroom/bedroom.log" work/prefix.json
+```
+
+The diagnostic verifies both input hashes, uses the shortest log length, sorts queued refusals by offer index and checks all indices and acquisition times. It checks log digests before and after scoring. An incomplete JSON line, duplicate offer, missing interior offer, mixed timing or a closing receipt stops the check. Unread data after the prefix earns no score. It does not open, repair or edit any database. For the original logs only, add `--checkpoint docs/trials.json` and choose a fresh filename to reconstruct the release study. The exception pins the entire diagnostic, including all 12 trace hashes. A different interrupted run can be analyzed independently. Its timing and host interruption cannot be reproduced by replaying the recording.
 
 ### Rebuild the collection
 
@@ -352,7 +371,7 @@ node tests/report.cjs work/local-study.html
 
 For the additional matched-pose tables, append `--reference ROUTE FILE` once per recording to the collection command. For example, `--reference lounge "$lounge/lounge_trajectory.log" --reference kitti "$poses09"` adds the Lounge and KITTI 09 tables. The distributed study includes all eight routes. Only the offline collector receives these paths. It rechecks the reference digest, timestamps, scored counts and original error of each online path before comparing shared indices. The intersection differs for each row. Each trajectory gets an independent rigid alignment without scale adjustment. Fewer than three shared observations have no reported error. A poor tracking result can have a low error on the few remaining observations.
 
-For local exploration of a subset of the experiment IDs, add `--partial` to both Python commands. The release verifier requires the full inventory. For a new experiment with a different revision or schedule, use the individual JSON reports directly. They cannot verify as the original study.
+For local exploration of a subset of the experiment IDs, add `--partial` to both Python commands. The release verifier rejects a partial preview. Only the exact documented interruption record can account for the two missing endurance groups. For a new experiment with a different revision or schedule, use the individual JSON reports directly. They cannot verify as the original study.
 
 ## Working in batches
 

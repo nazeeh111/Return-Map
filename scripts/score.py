@@ -206,6 +206,13 @@ def evaluate(directory, route, poses, *, spz_lib=None):
         metrics["appearance_disk_bytes"] = (
             store.scalar("SELECT sum(length(data)) FROM appearance") or 0
         )
+    metrics["growth_bytes_per_offer"] = metrics["map_bytes"] / n
+    observe_appearance(active, route, ref, metrics)
+    return dict(meta, route=route, metrics=metrics)
+
+
+def observe_appearance(active, route, ref, metrics):
+    """Score accepted cold matches and render samples from online rows only."""
     origin = {}
     evicted = set()
     cold = verified = unscorable = 0
@@ -251,7 +258,6 @@ def evaluate(directory, route, poses, *, spz_lib=None):
         sampled_disk_with_journal_bytes=max(
             (r["pending_disk_bytes"] for r in active if "pending_disk_bytes" in r), default=None
         ),
-        growth_bytes_per_offer=metrics["map_bytes"] / n,
     )
     for key in (
         "cpu_ms",
@@ -269,7 +275,6 @@ def evaluate(directory, route, poses, *, spz_lib=None):
         metrics["cold_" + key] = stats(
             r["fidelity"][key] for r in active if r["fidelity"] and r["cold"]
         )
-    return dict(meta, route=route, metrics=metrics)
 
 
 def main():

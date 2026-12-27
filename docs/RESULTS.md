@@ -1,10 +1,12 @@
 # Recorded results for Return Map
 
-This checkpoint covers 91 of 93 planned groups. The two full Bedroom endurance runs are still underway. Generate the current offline report with `python scripts/report.py --partial docs/trials.json results.html`.
+The study covers eight recordings with 32,040 input pairs. **91 of 93 planned groups produced scores**, including 179 journey runs. Two 0.4 Hz Bedroom groups stopped early. Their [shared prefix](#what-survived-the-interruption) has a separate diagnostic and earns no completion credit.
+
+Build the interactive report with `python scripts/report.py docs/results.json results.html`, or open `results.html` from the [release package](RELEASE.md#what-to-open).
 
 Return Map can recover an evicted place on these recordings. **At 64 anchors per page, a second search pass recovered more withheld views than any of the tested anchor selectors alone on the two primary routes.** The map occupied the same bytes. Wider queries took longer and read more appearance data. Peak process memory rose on three of four recordings.
 
-Use the [offline report](RELEASE.md#what-to-open) to inspect individual methods. The [aggregate measurements](trials.json) contain the frozen input identities, historical code revisions, failed trials and all score denominators. See [how to reproduce them](BENCHMARKS.md) and the [evaluation protocol](PROTOCOL.md). The station example is separate and generated.
+Use the [offline report](RELEASE.md#what-to-open) to inspect individual methods. The [aggregate measurements](results.json) contain the frozen input identities, historical code revisions, failed trials and all score denominators. See [how to reproduce them](BENCHMARKS.md) and the [evaluation protocol](PROTOCOL.md). The station example is separate and generated.
 
 ## Recommendations
 
@@ -162,9 +164,26 @@ The paced KITTI 05 comparison used 2,758 poses per method with different dropped
 
 On private copies, the [reopened camera check](BENCHMARKS.md#color-and-correction-checks) moved 246 of 247 pages on the full Lounge run and 354 of 355 on KITTI 05. SQLite denied access to the geometry, landmarks, signatures, events and annotations during the correction. Neither correction attempted to read them. After reopening, queries of the final page's creation view measured 156,570 and 45,635 pixels respectively. All RGB, depth, uncertainty and support values stayed identical. The corrected camera matrices agreed with the page transforms within 10⁻¹² per entry. This deliberate transform tests consistency. Natural loop accuracy needs an independent reference.
 
+### What survived the interruption
+
+The scheduled Bedroom endurance comparison lasted over 15 hours per worker. On a fresh attempt the host stopped after about five and a half hours. Every log preserved the first 8,009 offers. This is 36.5% of the 21,931-pair route. There are no closing receipts. The launch plan supplied the 0.4 Hz rate, revisions and method labels. The [offline diagnostic](BENCHMARKS.md#interrupted-endurance-logs) rechecked the recording and reference hashes. It uses all 12 logs, excluding up to 50 additional rows per worker to compare identical source indices. This attempt is separate from the longer interrupted map below.
+
+| Tracking comparison on those 8,009 offers | Tracked | Dropped | Cold correct / wrong | p95, s | Largest RAM sample, MiB | Map at cutoff, MiB | Mean PSNR, dB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Balanced | 7,785 | 0 | 12 / 0 | 2.42 | 71.7 | 95.4 | 26.73 |
+| Distinct | 7,790 | 0 | 15 / 0 | 2.49 | 71.7 | 93.7 | 26.59 |
+| Guided | 7,785 | 1 | 15 / 0 | 2.81 | 69.5 | 93.2 | 26.66 |
+| Half precision | 7,785 | 0 | 12 / 0 | 2.50 | 69.4 | 68.0 | 26.73 |
+| SPZ | 7,785 | 0 | 12 / 0 | 2.56 | 72.5 | 55.1 | 26.67 |
+| ORB-SLAM2 | 8,009 | 0 | — | 2.16 | 458.1 | — | — |
+
+On the 7,785 positions with both estimates, ORB-SLAM2 achieved 3.68 cm aligned error and balanced tracking 9.37 cm. The ORB-SLAM2 samples exclude its separate feeder. Balanced tracking evicted 524 pages, exceeded 100 ms on 7,172 admissions and reduced mean local loop residual from 5.99 to 2.21 cm. PSNR is conditional on measured overlap. The observed gains for distinct selection on this prefix come from different streaming maps and do not change the equal-cost retention decision.
+
+These are lower bounds on full-run RAM peaks. The remaining 13,922 scheduled frames are outside the common prefix. They count as neither processed nor dropped. A log ending cannot establish a final database size, shutdown time, corrected trajectory or completed journey. The 10 Hz Bedroom runs above covered the entire offer schedule and all failed the completion rule.
+
 ### A recording interrupted during the endurance run
 
-Both original Bedroom cohorts stopped while processing a 21,931-pair sequence. Neither produced a final run receipt. They are excluded from the timed comparison. We preserved the last durable observation on the default map, recovered a copy with [the restart check](ENGINE.md#check-an-interrupted-writer), then resumed the importer without pacing. The [restart and correction measurements](interruption.json) are a separate system check.
+In an earlier attempt both Bedroom cohorts stopped while processing a 21,931-pair sequence. Neither produced a final run receipt. They are excluded from the timed comparison and the 8,009-offer diagnostic. We preserved the last durable observation on the default map, recovered a copy with [the restart check](ENGINE.md#check-an-interrupted-writer), then resumed the importer without pacing. The [restart and correction measurements](interruption.json) are a separate system check.
 
 | Check | Observed outcome |
 | --- | --- |
@@ -176,6 +195,10 @@ Both original Bedroom cohorts stopped while processing a 21,931-pair sequence. N
 | Query after reopening | The camera moved 0.249 m and reproduced all 149,465 measured pixels. The transformed annotation and Gaussian center agreed to within 10⁻¹² m |
 
 This recovered map occupied 262.8 MiB on disk. The correction took 140 ms of CPU time and 5.67 s of elapsed time on the loaded host. The correction check reached 39.5 MiB process memory before the separate camera query. The final position of the last page follows an imposed transform. This demonstrates consistency on a large file, without evaluating trajectory accuracy.
+
+### Sensitivity to reference rounding
+
+The [reference rotation check](BENCHMARKS.md#reference-rotation-check) covered 454 comparisons from the five scored Bedroom groups with eligible saved predictions. Projecting the reference rotations to the nearest rigid rotations changed the reported angle by at most 0.00164° and translation by under 0.00000004 m. No acceptance label or departure-and-return opportunity changed. This test excludes the interrupted logs.
 
 ## What remains unverified
 

@@ -13,6 +13,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "return-map/recorded-study/1"
+INTERRUPTED = "return-map/interrupted-study/1"
+# A final receipt cannot be reconstructed from an interrupted trace. Only the two
+# recorded Bedroom interruptions can be described by this separate schema.
+ENDURANCE = ("bedroom-long", "bedroom-color")
+
 DEV = "4044aba51d2440367e8290ff882d7002bdd09f9f"
 MAIN = "1f02ab087acd50a552fb7128ed52a34cf28fcb49"
 CODEC = "992b49cea9805c7c26472a04dabac02bc6cd4ffa"
@@ -947,15 +952,90 @@ def check_shared(runs, shared):
                 )
 
 
+def check_interruptions(blocks, expected):
+    """No inferred completion, peak after shutdown, final map, or corrected ATE."""
+    require(set(blocks) == set(ENDURANCE), "missing interruption evidence")
+    rows = []
+    for name in ENDURANCE:
+        item = blocks[name]
+        _, _, revision, hz, methods = inventory()[name]
+        runs = item["data"]
+        n = item["matched_offers"]
+        require(
+            item["status"] == "interrupted"
+            and item["planned_hz"] == hz
+            and item["planned_revision"] == revision
+            and item["planned_offers"] == expected["frames"]
+            and n == 8009
+            and len(runs) == len(methods)
+            and {r["method"] for r in runs} == methods,
+            "unexpected interrupted comparison",
+        )
+        for run in runs:
+            counts(run, "rows_logged")
+            rows.append(run["rows_logged"])
+            m = run["metrics"]
+            counts(
+                m,
+                "offered",
+                "tracked",
+                "processed",
+                "lost",
+                "dropped",
+                "scored_poses",
+                "observed_rss_bytes",
+                "peak_waiting",
+                "over_deadline",
+            )
+            require(
+                n <= rows[-1] < expected["frames"]
+                and n == m["offered"] == m["processed"] + m["dropped"]
+                and m["processed"] == m["tracked"] + m["lost"] == m["latency_ms"]["n"]
+                and m["tracked"] == m["scored_poses"]
+                and m["peak_waiting"] <= 2
+                and m["over_deadline"] <= m["processed"]
+                and m["observed_rss_bytes"] > 0,
+                "interrupted offer accounting mismatch",
+            )
+            if run["method"] != "orb2":
+                counts(
+                    m, "cold_correct", "cold_wrong", "cold_accepted", "cold_unscored", "evictions"
+                )
+                require(
+                    m["cold_correct"] + m["cold_wrong"] == m["cold_accepted"] <= m["tracked"]
+                    and m["cold_unscored"] == 0
+                    and m["peak_resident_pages"] <= 3,
+                    "interrupted cold-match mismatch",
+                )
+        check_shared(runs, item["common_poses"])
+    require(min(rows) == 8009, "unequal prefix")
+    # This is the only exception to the complete-run inventory. Pin the entire
+    # diagnostic including the individual trace hashes and all missing outcomes.
+    encoded = json.dumps(blocks, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    require(
+        hashlib.sha256(encoded).hexdigest()
+        == "ed8cc2da496682fe84f571d4c507634e2837388538c0176612e3a9fb06510cf1",
+        "different interruption evidence",
+    )
+
+
 def validate(bundle, *, partial=False):
     public_fields(bundle)
-    require(bundle["schema"] == SCHEMA, "unrecognized study")
+    interrupted = bundle["schema"] == INTERRUPTED
+    require(interrupted or bundle["schema"] == SCHEMA, "unrecognized study")
+    keys = {"schema", "inputs", "groups"}
+    if interrupted:
+        keys.add("interruptions")
+    require(set(bundle) == keys, "unexpected study fields")
     expected = json.loads((ROOT / "docs" / "inputs.json").read_text())
     require(bundle["inputs"] == expected, "input inventory changed")
     plan = inventory()
     selected = bundle["groups"]
     require(selected and set(selected) <= set(plan), "unknown or missing studies")
-    if not partial:
+    if interrupted:
+        require(set(plan) - set(selected) == set(ENDURANCE), "invalid interrupted inventory")
+        check_interruptions(bundle["interruptions"], expected["bedroom"])
+    elif not partial:
         require(set(plan) == set(selected), f"missing runs: {sorted(set(plan) - set(selected))}")
     for name, group in selected.items():
         kind, route, revision, _, _ = plan[name]
@@ -990,6 +1070,7 @@ def merge(previous, additional, *, partial=False):
     """Combine disjoint, independently checked trial batches without replaying either."""
     validate(previous, partial=True)
     validate(additional, partial=True)
+    require(previous["schema"] == additional["schema"] == SCHEMA, "use the original checkpoints")
     original = previous["groups"]
     extra = additional["groups"]
     overlap = original.keys() & extra.keys()
@@ -1127,4 +1208,6 @@ if __name__ == "__main__":
             bundle = merge(previous, bundle, partial=args.partial)
         with args.out.open("x") as out:
             out.write(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
-    print(f"Checked {len(bundle['groups'])} of {len(inventory())} experiment groups.")
+    print(f"Checked {len(bundle['groups'])} of {len(inventory())} scored experiment groups.")
+    if bundle["schema"] == INTERRUPTED:
+        print("Two 0.4 Hz Bedroom groups interrupted. No journey credit for their prefixes.")
