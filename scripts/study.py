@@ -986,6 +986,26 @@ def validate(bundle, *, partial=False):
             raise ValueError(f"{name}: {e}") from e
 
 
+def merge(previous, additional, *, partial=False):
+    """Combine disjoint, independently checked trial batches without replaying either."""
+    validate(previous, partial=True)
+    validate(additional, partial=True)
+    original = previous["groups"]
+    extra = additional["groups"]
+    overlap = original.keys() & extra.keys()
+    require(not overlap, f"refusing to replace recorded groups: {sorted(overlap)}")
+    # Keep the canonical order for the report, no matter which batch completed first.
+    all_groups = {**original, **extra}
+    result = {
+        "schema": SCHEMA,
+        "inputs": previous["inputs"],
+        "groups": {k: all_groups[k] for k in inventory() if k in all_groups},
+    }
+    # Recheck links between groups that were previously in different batches.
+    validate(result, partial=partial)
+    return result
+
+
 def collect(root, partial=False, references=None):
     groups = {}
     inputs = json.loads((ROOT / "docs" / "inputs.json").read_text())
@@ -1068,6 +1088,12 @@ if __name__ == "__main__":
     source.add_argument("--verify", type=Path)
     p.add_argument("--out", type=Path)
     p.add_argument(
+        "--extend",
+        type=Path,
+        metavar="CHECKPOINT",
+        help="combine a validated earlier study with distinct new groups from --from-runs",
+    )
+    p.add_argument(
         "--reference",
         nargs=2,
         metavar=("ROUTE", "FILE"),
@@ -1082,8 +1108,8 @@ if __name__ == "__main__":
     )
     args = p.parse_args()
     if args.verify:
-        if args.reference:
-            p.error("--reference requires --from-runs")
+        if args.reference or args.extend or args.out:
+            p.error("--reference, --extend and --out require --from-runs")
         bundle = json.loads(args.verify.read_text())
         validate(bundle, partial=args.partial)
     else:
@@ -1092,7 +1118,13 @@ if __name__ == "__main__":
         refs = {k: Path(file) for k, file in args.reference}
         if len(refs) != len(args.reference) or not set(refs) <= set(PREFIX):
             p.error("provide each known reference at most once")
-        bundle = collect(args.from_runs, args.partial, refs)
+        previous = None
+        if args.extend is not None:
+            previous = json.loads(args.extend.read_text())
+            validate(previous, partial=True)
+        bundle = collect(args.from_runs, args.partial or previous is not None, refs)
+        if previous is not None:
+            bundle = merge(previous, bundle, partial=args.partial)
         with args.out.open("x") as out:
             out.write(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
     print(f"Checked {len(bundle['groups'])} of {len(inventory())} experiment groups.")

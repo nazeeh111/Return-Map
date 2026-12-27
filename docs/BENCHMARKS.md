@@ -353,3 +353,17 @@ node tests/report.cjs work/local-study.html
 For the additional matched-pose tables, append `--reference ROUTE FILE` once per recording to the collection command. For example, `--reference lounge "$lounge/lounge_trajectory.log" --reference kitti "$poses09"` adds the Lounge and KITTI 09 tables. The distributed study includes all eight routes. Only the offline collector receives these paths. It rechecks the reference digest, timestamps, scored counts and original error of each online path before comparing shared indices. The intersection differs for each row. Each trajectory gets an independent rigid alignment without scale adjustment. Fewer than three shared observations have no reported error. A poor tracking result can have a low error on the few remaining observations.
 
 For local exploration of a subset of the experiment IDs, add `--partial` to both Python commands. The release verifier requires the full inventory. For a new experiment with a different revision or schedule, use the individual JSON reports directly. They cannot verify as the original study.
+
+## Working in batches
+
+You can finish a study without keeping the raw inputs and databases of all routes on one disk. Complete each group before creating an aggregate. Include each route's reference when collecting its journey comparisons. In this example the first directory contains fully scored Lounge and KITTI 09 groups. The second contains only additional Bedroom groups.
+
+```sh
+python scripts/study.py --from-runs work/first --partial --out work/first.json \
+  --reference lounge "$lounge/lounge_trajectory.log" --reference kitti "$poses09"
+python scripts/study.py --verify work/first.json --partial
+python scripts/study.py --from-runs work/second --extend work/first.json --partial \
+  --reference bedroom "$bedroom/bedroom.log" --out work/combined.json
+```
+
+Continue with fresh directories. Omit `--partial` on the final merge to require the entire plan. The collector validates both inputs, rejects repeated group names, restores the plan's ordering and checks links across batches. A checkpoint preserves summaries. It cannot restore individual predictions, replay interrupted measurements, regenerate a renderer study without its map or reconstruct missing common-frame errors. Keep the needed private evidence until those checks pass. To verify a backup, compare its digest and run the validator on a separately restored copy before retiring intermediate files.

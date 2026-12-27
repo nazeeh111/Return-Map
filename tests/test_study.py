@@ -379,3 +379,27 @@ def test_query_resources_need_comparable_pixels_order_and_inputs(study_module):
         broken["methods"]["context"]["after"][1].update(changes)
         with pytest.raises(ValueError):
             study_module.check_query_memory(broken, expected)
+
+
+def test_checkpoint_merge_preserves_evidence_and_rechecks_cross_batch_links(study_module):
+    path = study_module.ROOT / "docs" / "results.json"
+    if not path.exists():
+        path = path.with_name("trials.json")
+    data = json.loads(path.read_text())
+    selected = "context-lounge"
+    item = data["groups"].pop(selected)
+    supplement = {**data, "groups": {selected: item}}
+    with pytest.raises(ValueError, match="refusing to replace"):
+        study_module.merge(supplement, supplement, partial=True)
+    with pytest.raises(ValueError, match="missing runs"):
+        study_module.merge(
+            {**data, "groups": {"limited-lounge": data["groups"]["limited-lounge"]}}, supplement
+        )
+    result = study_module.merge(supplement, data, partial=True)
+    assert selected not in data["groups"]
+    assert list(supplement["groups"]) == [selected]
+    assert list(result["groups"]) == [k for k in study_module.inventory() if k in result["groups"]]
+    assert result == json.loads(path.read_text())
+    item["data"]["shared_map_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="differs from 64-anchor"):
+        study_module.merge(data, supplement, partial=True)
