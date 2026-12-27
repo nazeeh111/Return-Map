@@ -210,6 +210,15 @@ def test_published_report_matches_the_plan(study_module):
     from release import check_study
 
     check_study(bundle)
+    payloads = json.loads((path.parent / "payloads.json").read_text())
+    for route, case in payloads.items():
+        context = bundle["groups"]["context-" + route]["data"]
+        assert case["shared_map_sha256"] == context["shared_map_sha256"]
+        assert case["cold"] == context["held"]["correct_cold"]
+        assert case["queries"] == context["held"]["queries"]
+        assert case["fine_coverage"]["mean"] == pytest.approx(
+            context["held"]["original"]["coverage"]["mean"], abs=1e-10
+        )
     comparison = bundle["groups"]["kitti-final"]
     shared = comparison.pop("common_poses")
     with pytest.raises(ValueError, match="missing shared frames"):

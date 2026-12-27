@@ -266,7 +266,7 @@ Use only a trusted bridge you built yourself. The scorer checks its binary diges
 
 ### Isolate storage effects on the same camera rays
 
-Use the 64-slot catalog from the limited search experiment and the matching private context study directory. This supplementary calculation scores the returned page alone. It checks the input identity and every prefix receipt, repeats the offset-five queries, and requires the original poses, page choices and primary pixel digests. Every accepted cold result in these four cohorts has a reference and passed the pose check.
+The [four recorded comparisons](payloads.json) used revision `0e8b6e2`. Use the 64-slot catalog from the limited search experiment and the matching private context study directory. This supplementary calculation scores the returned page alone. It checks the input identity and every prefix receipt, repeats the offset-five queries, and requires the original poses, page choices and primary pixel digests. Every accepted cold result in these four cohorts has a reference and passed the pose check.
 
 ```sh
 python scripts/compare_payloads.py lounge "$lounge" work/results/ret-lounge-hard/common.rmap \

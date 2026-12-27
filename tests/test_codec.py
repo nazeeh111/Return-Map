@@ -123,3 +123,40 @@ def test_codec_fidelity_uses_only_mutually_measured_valid_pixels(monkeypatch):
     missing = paired(obs, primary, candidate)
     assert missing["common"] == 0 and missing["visible"] == 2
     assert missing["psnr_db"] is None and missing["depth_rmse_m"] is None
+
+
+def test_recorded_payload_comparison_has_paired_support(monkeypatch):
+    import json
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    from spz_control import SpzControl
+    from study import public_fields
+
+    docs = root / "docs"
+    cases = json.loads((docs / "payloads.json").read_text())
+    inputs = json.loads((docs / "inputs.json").read_text())
+    public_fields(cases)
+    assert set(cases) == {"lounge", "bedroom", "kitti", "kitti05"}
+    for route, case in cases.items():
+        assert case["revision"] == "0e8b6e2c29628e533877c34221161d8adc8da33d"
+        assert case["route"] == route
+        assert case["input_sha256"] == inputs[route]["input_sha256"]
+        n = case["cold"]
+        assert 0 < n == case["fine_coverage"]["n"] <= case["queries"]
+        variants = case["variants"]
+        assert set(variants) == {"compact", "coarse", "spz"}
+        for arm in variants.values():
+            assert 0 < arm["common_pixels"] <= min(case["fine_pixels"], arm["visible_pixels"])
+            assert (
+                arm["coverage"]["n"]
+                == arm["delta_psnr_db"]["n"]
+                == arm["delta_depth_rmse_m"]["n"]
+                == n
+            )
+        assert variants["compact"]["payload_bytes"] * 22 == case["fine_bytes"] * 14
+        codec = case["codec"]
+        assert codec["pinned_source"] == SpzControl.upstream_revision
+        assert codec["reads"] == codec["writes"] == n
+        assert codec["input_bytes_written"] == case["fine_bytes"]
+        assert codec["encoded_bytes_written"] == variants["spz"]["payload_bytes"]
