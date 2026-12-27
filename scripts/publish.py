@@ -182,7 +182,7 @@ def publish(sha, folder, expected):
     print(final["html_url"])
 
 
-if __name__ == "__main__":
+def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("commit", help="full audited SHA")
     p.add_argument("--assets", type=Path, help="directory assembled by scripts/release.py")
@@ -207,3 +207,14 @@ if __name__ == "__main__":
         publish(args.commit, assets, expected)
     if not (args.push or args.publish):
         print(f"Offline checks passed for {args.commit}. No network request made.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f"{error.cmd[0]} failed with exit code {error.returncode}. Verify the remote state before retrying."
+        ) from None
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None

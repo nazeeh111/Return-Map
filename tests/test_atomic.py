@@ -83,7 +83,8 @@ def test_recover_dirty_pages_on_a_copy_only(tmp_path, monkeypatch):
     assert original == (digest(stopped), digest(journal))
 
 
-def test_reopen_and_locate_after_transform_only_correction(tmp_path, monkeypatch):
+def test_reopen_and_locate_after_transform_only_correction(tmp_path, monkeypatch, capsys):
+    import json
     from dataclasses import replace
     from pathlib import Path
 
@@ -91,19 +92,21 @@ def test_reopen_and_locate_after_transform_only_correction(tmp_path, monkeypatch
     from returnmap.replay import replay
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
-    from check_correction import query_reopened, run
+    from check_correction import main, query_reopened
 
     path = tmp_path / "before.rmap"
     manifest = record(tmp_path / "pairs")
     replay(manifest, path, replace(DEMO_CONFIG, interval=2), limit=8)
     before = path.read_bytes()
     out = tmp_path / "correction"
-    result = run(path, out)
+    main([str(path), str(out), "--recording", str(manifest)])
+    result = json.loads(capsys.readouterr().out)
+    assert result == json.loads((out / "scores.json").read_text())
     assert result["blocked_reads"] == 0 and result["appearance_unchanged"]
     assert result["rollback_verified"] and result["note_error_m"] < 1e-7
     copy = out / "branch.rmap"
     changed = copy.read_bytes()
-    query = query_reopened(path, copy, manifest)
+    query = result["query"]
     assert query["page"] == result["pages"]
     assert query["same_render"] and query["pixels"] > 0
     assert query["displacement_m"] > 0.01

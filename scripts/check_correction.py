@@ -184,11 +184,20 @@ def run(source, out):
         }
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("out", type=Path)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--recording", type=Path, help="verify the last page camera after reopening"
+    )
+    args = parser.parse_args(argv)
     result = run(args.source, args.out)
+    if args.recording is not None:
+        result["query"] = query_reopened(args.source, args.out / "branch.rmap", args.recording)
     (args.out / "scores.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

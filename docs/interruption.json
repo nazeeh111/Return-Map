@@ -1,0 +1,79 @@
+{
+  "route": "bedroom",
+  "input_sha256": "858419eccbf2db560d4ce84c4e17299c5f6fecf45a868727dab5a686d4277593",
+  "initial_revision": "92fce161a60660b951f248395180869e9caae213",
+  "resume_revision": "6cc07a46268d04eefa9a5c7b914de13f1b72e1b3",
+  "initial_hz": 0.4,
+  "continuation_hz": 0,
+  "restart_check": {
+    "initial_journal_bytes": 0,
+    "read_only_succeeded": true,
+    "read_only_error": null,
+    "rollback_byte_identical": null,
+    "durable_frames": 17777,
+    "durable_pages": 1202,
+    "retry_byte_identical": true,
+    "next_status": "relocalized",
+    "reopened_frames": 17778,
+    "next_retry_duplicate": true
+  },
+  "continuation": {
+    "offered": 4012,
+    "processed": 4012,
+    "dropped": 0,
+    "lost": 37,
+    "cold_returns": 22,
+    "loops": 20,
+    "peak_backlog": 0,
+    "deadline_misses": 2869,
+    "max_latency_ms": 5525.202415999956,
+    "peak_appearance_bytes": 404228,
+    "evictions": 271,
+    "reservations": {
+      "ingress_decode": 13107200,
+      "queue": 18350080,
+      "preprocessing": 17280000,
+      "tracking_keyframes": 2988800,
+      "localization": 304384,
+      "optimization": 1560576,
+      "resident_appearance": 540672,
+      "render": 29745152,
+      "storage_io": 2637824,
+      "total": 86514688
+    },
+    "peak_rss_bytes": 63619072,
+    "disk_bytes": 275603456
+  },
+  "continuation_first_index": 17919,
+  "continuation_last_index": 21930,
+  "after": {
+    "pages": 1454,
+    "frames": 21790,
+    "corrections": 46
+  },
+  "posed": 21529,
+  "lost": 261,
+  "repeated_resume_processed": 0,
+  "controlled_correction": {
+    "frames": 21790,
+    "pages": 1454,
+    "affected": 1453,
+    "blocked_reads": 0,
+    "rollback_verified": true,
+    "appearance_unchanged": true,
+    "note_error_m": 2.3468237816172262e-14,
+    "sample_error_m": 2.3468237816172262e-14,
+    "correction_cpu_ms": 139.84500000000023,
+    "correction_wall_ms": 5672.313042000496,
+    "check_peak_rss_bytes": 41369600,
+    "copy_bytes": 275603456,
+    "query": {
+      "input": 21914,
+      "page": 1454,
+      "pixels": 149465,
+      "same_render": true,
+      "displacement_m": 0.24930658604395026,
+      "max_matrix_error": 7.072120666862247e-14
+    }
+  }
+}

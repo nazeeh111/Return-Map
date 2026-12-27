@@ -162,6 +162,21 @@ The paced KITTI 05 comparison used 2,758 poses per method with different dropped
 
 On private copies, the [reopened camera check](BENCHMARKS.md#color-and-correction-checks) moved 246 of 247 pages on the full Lounge run and 354 of 355 on KITTI 05. SQLite denied access to the geometry, landmarks, signatures, events and annotations during the correction. Neither correction attempted to read them. After reopening, queries of the final page's creation view measured 156,570 and 45,635 pixels respectively. All RGB, depth, uncertainty and support values stayed identical. The corrected camera matrices agreed with the page transforms within 10⁻¹² per entry. This deliberate transform tests consistency. Natural loop accuracy needs an independent reference.
 
+### A recording interrupted during the endurance run
+
+Both original Bedroom cohorts stopped while processing a 21,931-pair sequence. Neither produced a final run receipt. They are excluded from the timed comparison. We preserved the last durable observation on the default map, recovered a copy with [the restart check](ENGINE.md#check-an-interrupted-writer), then resumed the importer without pacing. The [restart and correction measurements](interruption.json) are a separate system check.
+
+| Check | Observed outcome |
+| --- | --- |
+| Reopen | 17,777 durable observations and 1,202 pages. No hot journal was present |
+| Verify last receipt | Replaying the last pair preserved every database byte. The next pair relocalized and committed exactly once |
+| Continue | All 4,012 remaining pairs processed, 37 without a pose. A second resume processed zero |
+| Verify final map | 21,790 different timestamps, 21,529 poses, 261 losses and 46 corrections. The 141 input indices absent from the database get no credit |
+| Move a branch | 1,453 of 1,454 pages moved on a private copy. The payload guard recorded no forbidden reads. A deliberately aborted correction rolled back |
+| Query after reopening | The camera moved 0.249 m and reproduced all 149,465 measured pixels. The transformed annotation and Gaussian center agreed to within 10⁻¹² m |
+
+This recovered map occupied 262.8 MiB on disk. The correction took 140 ms of CPU time and 5.67 s of elapsed time on the loaded host. The correction check reached 39.5 MiB process memory before the separate camera query. The final position of the last page follows an imposed transform. This demonstrates consistency on a large file, without evaluating trajectory accuracy.
+
 ## What remains unverified
 
 The comparisons cover the listed public recordings on one CPU machine. The original primary routes were held out from initial policy selection, with the first Lounge frame used to check projection. Subsequent diagnoses reused these recordings. XYZ, Walking RPY and KITTI 05 tested frozen choices before later repairs. Lounge and Bedroom trajectories are estimates. Some intrinsics are approximate. Stereo depth scores use the same disparity frontend as the mapper. The camera image participates in localization. PSNR here describes measured overlap and does not establish novel-view quality.
